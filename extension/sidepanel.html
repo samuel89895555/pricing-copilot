@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Pricing Copilot</title>
+<link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+
+<header>
+  <span class="logo"></span>
+  <h1>Pricing Copilot</h1>
+  <span class="tag">prototype</span>
+  <button id="settingsBtn" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
+</header>
+
+<div id="settings" hidden>
+  <label class="row">
+    <span data-i18n="source">数据来源</span>
+    <select id="source">
+      <option value="bundled" data-i18n="source_bundled">插件内置</option>
+      <option value="local" data-i18n="source_local">本地 Python 后端</option>
+    </select>
+  </label>
+  <label class="row" id="apiRow" hidden>
+    <span data-i18n="api_url">后端地址</span>
+    <input type="text" id="apiUrl" value="http://127.0.0.1:8000" spellcheck="false">
+  </label>
+  <p class="hint" data-i18n="settings_hint"></p>
+</div>
+
+<div class="bar">
+  <select id="who" aria-label="Identity"></select>
+  <select id="lang" aria-label="Language"></select>
+  <div class="scope" id="scope"></div>
+</div>
+
+<div class="examples" id="examples"></div>
+
+<main id="log" aria-live="polite"></main>
+
+<form id="form">
+  <input type="text" id="q" maxlength="1000" autocomplete="off">
+  <button id="send" type="submit" data-i18n="send">发送</button>
+</form>
+
+<footer data-i18n="footer"></footer>
+
+<script type="module" src="sidepanel.js"></script>
+</body>
+</html>

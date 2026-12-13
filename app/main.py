@@ -8,21 +8,32 @@ FastAPI 后端。
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent, db
+from . import agent, db, i18n
 from .auth import USERS, get_user
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 app = FastAPI(title="Pricing Copilot (prototype)")
 
+# 允许 Chrome 插件的侧边栏调用本地后端。
+# 只放行 chrome-extension:// 来源, 不是对整个互联网开放。
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"chrome-extension://.*",
+    allow_methods=["POST", "GET"],
+    allow_headers=["Content-Type"],
+)
+
 
 class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     user_id: str = Field(default="analyst_de", max_length=50)
+    lang: str = Field(default="zh", max_length=8)
 
 
 @app.on_event("startup")
@@ -50,20 +61,15 @@ def meta():
         "months": db.available_months(),
         "categories": db.categories(),
         "backend": agent.backend_name(),
-        "examples": [
-            "为什么 11 月德国摄像头类的毛利下降了？",
-            "这个月有哪些价格异常？",
-            "12% 的额外折扣需要谁批准？",
-            "KP-10007 的价格和毛利是多少？",
-            "成本涨了之后多久必须调价？",
-        ],
+        "languages": i18n.languages(),
+        "examples": {c: i18n.examples(c) for c in i18n.lang_codes()},
     }
 
 
 @app.post("/api/chat")
 def chat(req: Ask):
     user = get_user(req.user_id)
-    return agent.answer(user, req.question)
+    return agent.answer(user, req.question, req.lang)
 
 
 @app.get("/")

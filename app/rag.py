@@ -20,6 +20,7 @@ from pathlib import Path
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+from . import i18n
 from .auth import User
 
 POLICY_DIR = Path(__file__).resolve().parent.parent / "data" / "policies"
@@ -32,35 +33,20 @@ EMBEDDING_BACKEND = "tfidf"   # 换成真模型时, 在 PolicyIndex 里替换向
 # ------------------------------------------------------------------
 # 跨语言查询扩展
 #
-# TF-IDF 只比对字面词。中文提问对英文文档, 没有一个词对得上,
-# 所以这里用一个小词表把中文词翻成英文再去检索。
+# TF-IDF 只比对字面词。中文或荷兰语提问对英文文档, 一个词都对不上,
+# 所以用 data/strings.json 里的词表把它们翻成英文再去检索。
+# 插件那边读的是同一张表。
+#
 # 这是 lexical search 的常规补丁, 不是正式方案:
-# 换成多语言 embedding 模型 (例如 text-multilingual-embedding-002)
-# 就不需要这张表了。
+# 换成多语言 embedding 模型就不需要这张表了。
 # ------------------------------------------------------------------
-GLOSSARY = {
-    "额外": "extra additional", "单笔": "single order", "订单": "order",
-    "折扣": "discount", "打折": "discount", "批准": "approve approval",
-    "审批": "approve approval", "谁批": "approved by",
-    "毛利": "gross margin", "利润": "margin profit", "毛利率": "margin percent",
-    "最低": "minimum", "下限": "minimum floor", "目标": "target",
-    "成本": "cost", "涨价": "cost increase", "降价": "price decrease",
-    "传导": "pass on", "供应商": "supplier",
-    "价格": "price", "标价": "list price", "净价": "net price",
-    "经销商": "dealer", "客户": "customer", "农户": "farmer",
-    "国家": "country", "区间": "corridor", "中位数": "median",
-    "一致": "consistency", "整套": "kit", "配件": "accessory part",
-    "异常": "anomaly outlier breach", "规则": "rule", "政策": "policy",
-    "流程": "process", "审查": "review", "月度": "monthly",
-    "期限": "deadline days", "多久": "how many days within",
-    "层级": "tier", "自有品牌": "own brand", "原厂": "genuine",
-    "退货": "return", "库存": "stock inventory", "清仓": "clearance",
-}
 
 
 def expand_query(query: str) -> str:
-    """把查询里的中文术语补上英文同义词, 让字面检索也能跨语言。"""
-    extra = [en for cn, en in GLOSSARY.items() if cn in query]
+    """把查询里的中文 / 荷兰语术语补上英文同义词, 让字面检索也能跨语言。"""
+    low = query.lower()
+    extra = [en for term, en in i18n.lexicon()["glossary"].items()
+             if not term.startswith("_") and i18n.word_in(term, low)]
     return query + " " + " ".join(extra) if extra else query
 
 

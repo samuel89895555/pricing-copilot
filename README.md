@@ -20,12 +20,18 @@ uvicorn app.main:app --reload    # 启动
 
 打开 http://127.0.0.1:8000
 
-默认用模板生成回答，**不需要任何 API key**。想用真模型：
+默认用模板生成回答，**不需要任何 API key**。想用真模型，设对应的环境变量即可，
+后端会自动选择（DeepSeek > Anthropic > OpenAI > 模板）：
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...
+export DEEPSEEK_API_KEY=sk-...        # 或 ANTHROPIC_API_KEY / OPENAI_API_KEY
 uvicorn app.main:app --reload
 ```
+
+可选：`PRICING_COPILOT_MODEL` 换模型，`DEEPSEEK_BASE_URL` 换地址。
+
+**key 只放在服务器的环境变量里，永远不要写进插件或提交到 Git。**
+插件是打包分发的，谁拿到都能翻出里面的字符串。
 
 跑测试：
 
@@ -34,6 +40,39 @@ python tests/test_eval.py
 ```
 
 ---
+
+## Chrome 插件版（演示用）
+
+侧边栏版本，数据和计算全部打包在插件里，**不需要启动服务器**：
+
+1. `chrome://extensions` → 打开开发者模式
+2. 「加载已解压的扩展程序」→ 选 `extension/` 文件夹
+3. 点工具栏图标打开侧边栏
+
+插件里可以切换「内置数据」和「本地 Python 后端」两种模式，计算结果一致。
+详见 `extension/README.md`。
+
+改了 `data/` 下的内容后，要重新生成插件的数据：
+
+```bash
+python extension/build_data.py
+node extension/test_engine.mjs
+```
+
+---
+
+## 多语言
+
+界面和回答支持中文 / English / Nederlands，侧边栏顶部可以切换。
+
+- **走模型时**（设了 API key）：语言交给模型，它看到荷兰语提问就用荷兰语回答，
+  不需要任何翻译文件。
+- **离线模板模式**：文案来自 `data/strings.json`，Python 和插件读同一份，
+  所以两边不会不同步。
+
+`data/strings.json` 里还有跨语言检索用的词表（`lexicon.glossary`）。
+TF-IDF 只看字面词，中文或荷兰语问英文政策文档一个词都对不上，所以靠这张表翻译查询。
+**换成多语言 embedding 模型就不需要它了。**
 
 ## 可以试的问题
 
@@ -80,6 +119,9 @@ web/
   index.html         聊天界面（原生 JS，无框架）
 tests/
   test_eval.py       14 个测试：权限、检索、计算、路由
+extension/           Chrome 插件（引擎的 JS 移植 + 侧边栏界面）
+  engine.js          和 app/ 行为一致，结果逐项比对过
+  test_engine.mjs    同样 14 项测试
 ```
 
 一次提问的流程：
