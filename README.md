@@ -1,165 +1,135 @@
-# Pricing Copilot — 原型
+# Pricing Copilot
 
-给定价团队用的内部 AI 助手原型。能做三件事：
+**English** · [中文](README.zh-CN.md)
 
-1. **拆解毛利变化** — 把两个月之间的毛利差额拆成价格、成本、量与结构三部分
-2. **找价格异常** — 六类规则检查，按财务影响排序
-3. **查定价政策** — RAG 检索政策文档，回答带来源
+A prototype of an internal AI assistant for a pricing team at a B2B spare-parts
+wholesaler. It explains margin changes, finds price anomalies, and answers
+questions about pricing policy.
 
-所有数据都是**虚构的**，不是任何真实公司的数据。
+All data is **fictional**. It is not any real company's data.
 
 ---
 
-## 快速开始
+## The idea in one picture
+
+Think of a language model as a smart new hire. It reads fast, it writes well,
+it speaks every language. But its arithmetic is not reliable, and when it does
+not know something it invents an answer that sounds professional.
+
+In pricing, "sounds right but is wrong" is worse than "I don't know".
+
+So the design takes away everything that new hire is bad at, and leaves only
+the part it is good at:
+
+| Job | Who does it | Why |
+|---|---|---|
+| Calculate margin, find anomalies | The database (SQL) | A computer does not get arithmetic wrong |
+| Remember the policy | Document retrieval | The document is the authority, not memory |
+| Decide who sees what | The permission layer | This is a rule, not a judgement call |
+| **Turn the result into words** | The model | This is what it is genuinely good at |
+
+What the model finally receives is a finished table. Its only job is to explain
+that table to a pricing analyst, in their language. It does that well, and
+there is almost no room left to invent.
+
+---
+
+## Quick start
 
 ```bash
 pip install -r requirements.txt
-python data/generate.py          # 生成虚构数据
-uvicorn app.main:app --reload    # 启动
-```
-
-打开 http://127.0.0.1:8000
-
-默认用模板生成回答，**不需要任何 API key**。想用真模型，设对应的环境变量即可，
-后端会自动选择（DeepSeek > Anthropic > OpenAI > 模板）：
-
-```bash
-export DEEPSEEK_API_KEY=sk-...        # 或 ANTHROPIC_API_KEY / OPENAI_API_KEY
+python data/generate.py          # generate the fictional data
 uvicorn app.main:app --reload
 ```
 
-可选：`PRICING_COPILOT_MODEL` 换模型，`DEEPSEEK_BASE_URL` 换地址。
+Open http://127.0.0.1:8000
 
-**key 只放在服务器的环境变量里，永远不要写进插件或提交到 Git。**
-插件是打包分发的，谁拿到都能翻出里面的字符串。
-
-跑测试：
+By default the answers are rendered from templates, so **no API key is needed**.
+To use a real model, set one environment variable. The backend picks the first
+one it finds (DeepSeek → Anthropic → OpenAI → offline template):
 
 ```bash
-python tests/test_eval.py
+cp .env.example .env     # then put your key in .env
+uvicorn app.main:app --reload
+```
+
+The backend reads `.env` on startup, so the key never enters your shell history.
+`.env` is in `.gitignore`, and a pre-commit hook blocks commits containing
+key-shaped strings.
+
+**Never put an API key in the extension.** It is distributed as a folder;
+anyone who has it can read the key. The chain must be: extension → your local
+backend → the model service.
+
+Run the tests:
+
+```bash
+python tests/test_eval.py        # 26 checks
+node extension/test_engine.mjs   # 20 checks
 ```
 
 ---
 
-## Chrome 插件版（演示用）
+## The four roles
 
-侧边栏版本，数据和计算全部打包在插件里，**不需要启动服务器**：
+Switch identity in the top bar. Each role exists to make one permission
+question visible.
 
-1. `chrome://extensions` → 打开开发者模式
-2. 「加载已解压的扩展程序」→ 选 `extension/` 文件夹
-3. 点工具栏图标打开侧边栏
-
-插件里可以切换「内置数据」和「本地 Python 后端」两种模式，计算结果一致。
-详见 `extension/README.md`。
-
-改了 `data/` 下的内容后，要重新生成插件的数据：
-
-```bash
-python extension/build_data.py
-node extension/test_engine.mjs
-```
-
----
-
-## 多语言
-
-界面和回答支持中文 / English / Nederlands，侧边栏顶部可以切换。
-
-- **走模型时**（设了 API key）：语言交给模型，它看到荷兰语提问就用荷兰语回答，
-  不需要任何翻译文件。
-- **离线模板模式**：文案来自 `data/strings.json`，Python 和插件读同一份，
-  所以两边不会不同步。
-
-`data/strings.json` 里还有跨语言检索用的词表（`lexicon.glossary`）。
-TF-IDF 只看字面词，中文或荷兰语问英文政策文档一个词都对不上，所以靠这张表翻译查询。
-**换成多语言 embedding 模型就不需要它了。**
-
-## 可以试的问题
-
-| 问题 | 走哪条路 |
-|---|---|
-| 为什么 11 月德国摄像头类的毛利下降了？ | 毛利分解 |
-| 这个月有哪些价格异常？ | 异常检测 |
-| 12% 的额外折扣需要谁批准？ | RAG |
-| 成本涨了之后多久必须调价？ | RAG |
-| KP-10007 的价格和毛利是多少？ | 数据库查询 |
-| Show me the margin in France（用德国分析师身份） | 被权限拒绝 |
-
-界面左上角可以切换身份，看权限如何改变回答。
-
----
-
-## 四个角色
-
-| 身份 | 国家 | 看成本 | 说明 |
+| Role | Countries | Sees cost | Why it exists |
 |---|---|---|---|
-| Anna | DE | 是 | 国家分析师 |
-| Bruno | FR | 是 | 国家分析师 |
-| Carla | DE FR NL PL UK | 是 | 定价经理 |
-| Dirk | DE | 否 | 销售 |
+| Anna, DE analyst | DE | yes | The main user |
+| Bruno, FR analyst | FR | yes | Shows that countries are separated |
+| Carla, EU manager | all five | yes | Compares across countries, approves changes |
+| Dirk, DE sales | DE | **no** | The important one |
 
-Dirk 问异常会被拒绝，因为异常检测需要成本数据。Anna 问法国会被拒绝。
+**Why Dirk matters most.** Sales people talk to dealers every day. If a sales
+rep knows the margin on a part is forty percent, that reaches the negotiating
+table sooner or later, usually not on purpose. So pricing data is layered in
+almost every company.
 
----
+The point of Dirk is that the data he should not see is **not hidden from the
+model — it never arrives**. The cost column is removed from the query result
+before anything reaches the model.
 
-## 结构
+Writing "do not reveal cost" in a prompt is a request. Removing the column is a
+control.
 
-```
-data/
-  generate.py        生成虚构数据（里面故意埋了 6 类异常）
-  policies/          6 份虚构政策文档，带 front matter 元数据
-app/
-  auth.py            角色、国家、成本可见性
-  db.py              SQLite + 强制国家过滤 + 成本列脱敏
-  rag.py             切块、TF-IDF 检索、权限过滤、跨语言查询扩展
-  analytics.py       毛利分解、异常检测、产品查询
-  agent.py           意图路由、证据收集、回答生成
-  main.py            FastAPI
-web/
-  index.html         聊天界面（原生 JS，无框架）
-tests/
-  test_eval.py       14 个测试：权限、检索、计算、路由
-extension/           Chrome 插件（引擎的 JS 移植 + 侧边栏界面）
-  engine.js          和 app/ 行为一致，结果逐项比对过
-  test_engine.mjs    同样 14 项测试
-```
+### A demo that takes two minutes
 
-一次提问的流程：
-
-```
-问题
- ├─ 解析：国家、类别、月份、SKU
- ├─ 权限检查（越权直接拒绝，不查数据）
- ├─ 路由到工具
- │    margin_bridge / find_anomalies / product_overview
- ├─ RAG 检索政策（先按权限筛，再打分）
- └─ 生成回答（模板 或 大模型）+ 标注来源
-```
+1. As **Anna**, ask for this month's anomalies → 8 findings, ranked by money
+2. Ask why the camera margin dropped → cost effect of €7,500, which matches
+3. Switch to **Dirk**, ask the same anomaly question → refused
+4. As **Dirk**, ask for KP-10007 → list and net price only; the cost columns
+   are not there at all
+5. Ask something unrelated → it refuses instead of inventing
 
 ---
 
-## 上下文层（这是整个项目的重点）
+## The context layer
 
-JD 的核心句是 *"define the right context – the relevant data, definitions and
-business logic – and let an LLM process that context"*。
-`context/` 就是这句话对应的东西。
+The job description this was built against says: *"define the right context —
+the relevant data, definitions and business logic — and let an LLM process that
+context"*. `context/` is that sentence, made concrete.
 
 ```
 context/
-  definitions.json   32 个指标的定义：怎么算、单位、什么意思、容易错在哪
-  questions.json     21 个利益相关者问题：谁问、多久问一次、需要哪些数据、支不支持
+  definitions.json   32 metrics: formula, unit, meaning, what to watch out for
+  questions.json     21 stakeholder questions: who asks, what data answers it
 ```
 
-### 定义层：一个指标只在一个地方被定义
+### Definitions: a metric is defined in exactly one place
 
-定价团队最常吵的不是数字算错了，而是两个人说的 "margin" 根本不是一回事。
-所以 `definitions.json` 是唯一来源：
+When pricing people disagree, it is usually not about the arithmetic. It is
+that one person means margin on net price and the other means margin on list
+price.
 
-- `analytics.py` 产出的**每一个数字字段**在那里都有定义
-- 模型拿到数字的同时拿到对应的定义，不用猜 margin 是按净价还是标价算的
-- 有一条测试守着：没有定义的数字字段不允许出现在工具结果里
+So `definitions.json` is the single source of truth:
 
-每条定义长这样：
+- **Every numeric field** produced by `analytics.py` has a definition there
+- The model receives the definition together with the number
+- A test enforces it: a numeric field without a definition fails the build
+
+Each definition looks like this:
 
 ```json
 "cost_effect": {
@@ -170,123 +140,211 @@ context/
 }
 ```
 
-`watch_out` 是故意加的。模型看到 `cost_effect: -7499` 的同时看到"负数代表成本上涨"，
-就不会把方向讲反。
+`watch_out` is deliberate. The model sees `cost_effect: -7499` together with
+"negative means costs rose", so it does not get the direction backwards.
 
-只发这次用得上的定义，不是把整本字典塞进去——上下文要精准，塞得多反而稀释注意力。
+Only the definitions used in that answer are sent. Context should be precise;
+sending the whole dictionary dilutes attention.
 
-### 问题清单：覆盖率是可验证的，不是 PPT 上的话
+### Questions: coverage is verifiable, not a claim on a slide
 
-`questions.json` 记录每个角色实际会问什么。当前覆盖：
+`questions.json` records what each role actually asks. Current coverage:
 
-| 状态 | 数量 | 含义 |
+| Status | Count | Meaning |
 |---|---|---|
-| supported | 9 | 能答，而且有测试守着 |
-| partial | 4 | 能答一部分，差在哪写在 notes 里 |
-| not_supported | 8 | 答不了，这就是路线图 |
+| supported | 9 | Answered, with a test guarding it |
+| partial | 4 | Partly answered; the gap is in the notes |
+| not_supported | 8 | Cannot answer. This is the roadmap |
 
-测试 `test_supported_questions_actually_route_correctly` 会检查：标了 supported 的问题
-必须真的路由到它声称的工具。这条测试写出来当天就抓到三个路由缺陷。
+`test_supported_questions_actually_route_correctly` checks that every question
+marked *supported* really routes to the tool it claims. That test found three
+routing bugs on the day it was written.
 
-真实项目里这张表应该来自访谈记录。访谈时问"你上周实际问过什么"，
-不要问"你想要什么功能"——后者得到的是功能清单，不是问题清单。
+In a real project this table would come from interviews. Ask people what they
+actually asked last week, not which features they want. The first gives you
+questions; the second gives you a wish list.
 
 ---
 
-## 三个数据源
+## Three data sources
 
-| 来源 | 粒度 | 麻烦在哪 |
+| Source | Grain | What makes it awkward |
 |---|---|---|
-| `pricing.csv` | SKU × 国家 × 月 | 月度快照，看不到月中的变化 |
-| `supplier_cost_changes.csv` | 事件（一次涨价公告） | 有公告日和生效日两个日期，POL-003 从生效日算 |
-| `competitor_prices.csv` | SKU × 国家 × 竞品 | 覆盖不全、可能过期、产品匹配可能是错的 |
+| `pricing.csv` | SKU × country × month | Monthly snapshot; mid-month changes are invisible |
+| `supplier_cost_changes.csv` | event (one price-increase notice) | Announced date and effective date differ; POL-003 counts from effective |
+| `competitor_prices.csv` | SKU × country × competitor | Partial coverage, can be stale, matches can be wrong |
 
-有两个分析**只有把多个源 join 起来才能做**：
+Two analyses **only work when the sources are joined**.
 
-**调价积压** — 采购系统说"成本从这天起涨了"，定价系统说"价格当时变没变"。
-单看任何一边都答不了"哪些涨价还没传导、拖了多久、每年损失多少"。
-已经传导的不会被标记，否则分析师看到一堆误报就不会再用这个工具了。
+**Repricing backlog.** Purchasing knows the cost changed. Pricing knows whether
+the price moved. Neither system alone can answer "which increases have we not
+passed on, how overdue are they, and what does that cost per year".
 
-**竞争力** — 竞品数据的难点不是算指数，是判断能不能用。
-所以覆盖率、低置信度剔除数、过期剔除数和指数一起报。
-只给一个漂亮的中位数会让人以为全品类都比过了。
+Cost increases that *were* passed on are not flagged. That matters: an analyst
+who sees one false alarm stops using the tool.
+
+**Competitive position.** The hard part is not computing an index, it is
+knowing whether you can trust it. Coverage, low-confidence matches dropped and
+stale matches dropped are reported next to the index. A clean median index over
+half the range is a misleading number.
 
 ---
 
-## 和 JD 的对应
+## Why this reduces hallucination
 
-| JD 要求 | 在哪 |
+Honestly first: hallucination cannot be removed. What you can do is make the
+model's job small enough that there is nothing to invent.
+
+| Layer | How | Where |
+|---|---|---|
+| Numbers | The model never calculates; SQL and Python do | `analytics.py` |
+| Retrieval | Below `MIN_SCORE`, return nothing and refuse | `rag.py` |
+| Prompt | Use only `<evidence>`; never add figures | `agent.py` `SYSTEM_PROMPT` |
+| Display | Every answer names its query range or policy id | `agent.py` |
+
+The template backend cannot hallucinate at all, because it only fills
+structured results into fixed sentences. The risk with a real model is
+rewriting numbers or inventing policy, which is what the first two prompt rules
+exist to block.
+
+This was visible in testing. When routing failed and the evidence came back
+empty, the model said it could not answer and suggested what to ask instead. It
+did not invent a number.
+
+---
+
+## How permissions work
+
+**Permissions are enforced in the data layer, not in the prompt.** Data a user
+may not see never enters the model's context.
+
+Three places:
+
+1. `db.run()` substitutes `{country_filter}` with the countries the user is
+   allowed to see. Callers cannot bypass it.
+2. `db.redact()` removes cost columns for roles that may not see them.
+3. `rag.PolicyIndex._visible()` filters documents by audience and country
+   **before** scoring, so restricted documents never compete for retrieval.
+
+A note on failing safely: `margin_bridge` originally assumed the cost column
+was present, so a sales user asking about margin got a 500 error. Failing
+closed was right; failing with a stack trace was not. There is now a test that
+calls every tool as every role, so that class of bug cannot return.
+
+---
+
+## Chrome extension
+
+A side-panel build for demos. The data and all calculations are bundled inside
+the extension, so it works offline with no server and no key.
+
+1. Open `chrome://extensions`, turn on Developer mode
+2. **Load unpacked** → select the `extension/` folder
+3. Click the toolbar icon
+
+In the settings you can switch between the bundled data and the local Python
+backend. The numbers match: the margin bridge and anomaly results were compared
+field by field.
+
+The two multi-source analyses are backend-only. The bundled data does not
+include purchasing or competitor data, so the extension says so rather than
+improvising an answer.
+
+See `extension/README.md` for details.
+
+---
+
+## Languages
+
+The interface and answers support English, Dutch and Chinese.
+
+- **With a model** (API key set): language is the model's job. A Dutch question
+  gets a Dutch answer. No translation files needed.
+- **Offline template mode**: strings come from `data/strings.json`, which Python
+  and the extension both read, so the two cannot drift apart.
+
+`data/strings.json` also holds a glossary used for cross-language retrieval.
+TF-IDF only matches literal words, so a Dutch or Chinese question finds nothing
+in English policy documents. The glossary translates the query. **A multilingual
+embedding model would remove the need for it.**
+
+One bug worth recording: country detection treated `de` as Germany. In Dutch,
+`de` is the word "the", so every Dutch question looked like a question about
+Germany. Two-letter country codes now have to be uppercase.
+
+---
+
+## Project structure
+
+```
+context/
+  definitions.json   metric definitions, read by both code and model
+  questions.json     stakeholder question catalogue
+data/
+  generate.py        generates the fictional data (six anomaly types planted)
+  policies/          six fictional policy documents with front-matter metadata
+  strings.json       UI and template strings, plus the routing lexicon
+app/
+  auth.py            roles, countries, cost visibility
+  db.py              SQLite, forced country filter, cost redaction
+  definitions.py     the definition layer
+  rag.py             chunking, TF-IDF retrieval, permission filtering
+  analytics.py       margin bridge, anomalies, repricing backlog, competitiveness
+  agent.py           intent routing, evidence assembly, answer generation
+  main.py            FastAPI
+web/index.html       browser UI (vanilla JS)
+extension/           Chrome extension (JS port of the engine + side panel)
+tests/test_eval.py   26 checks: permissions, retrieval, maths, routing, catalogue
+```
+
+One request runs like this:
+
+```
+question
+ ├─ parse: country, category, month, SKU
+ ├─ permission check (out of scope → refuse without querying)
+ ├─ route to a tool
+ │    margin_bridge / find_anomalies / product_overview
+ │    repricing_backlog / competitive_position
+ ├─ retrieve policy (permission filter first, then score)
+ └─ generate (model or template) + cite the source
+```
+
+---
+
+## Known simplifications
+
+This is a prototype. In production these would change:
+
+| Now | Production |
 |---|---|
-| define the right context: data, definitions, business logic | `context/definitions.json` + `data/policies/` + `app/definitions.py` |
-| 理解利益相关者有哪些问题 | `context/questions.json`，带覆盖率测试 |
-| 多来源抽取、处理、结构化 | 三个数据源 + 两个跨源分析 |
-| 把复杂定价数据变成可行动的洞察 | 异常按财务影响排序；积压给年化风险数字 |
-| 和 Pricing / Data Science 同事协作 | 定义层就是协作的接口——改定义要和 Finance 确认 |
+| Keyword routing | LLM function calling |
+| TF-IDF retrieval | Multilingual embeddings + BM25 hybrid + reranker |
+| Cross-language glossary | Not needed with multilingual embeddings |
+| Hard-coded user table | Company SSO / IAM |
+| SQLite | BigQuery, Snowflake, or whatever the company runs |
+| No conversation memory | `conversation_id` plus query rewriting for follow-ups |
+| No audit log | Who asked what, which data was queried, who approved what |
 
-还没做的（JD 提到但原型没覆盖）：Microsoft Copilot / Azure 栈的对接方案。
-现在后端是模型无关的（DeepSeek / Anthropic / OpenAI 都能切），换成 Azure OpenAI
-只是多一个 `_call_openai_compatible` 的 base URL。
-
----
-
-## 防幻觉的四层
-
-| 层 | 做法 | 代码位置 |
-|---|---|---|
-| 数据 | 所有数字由 SQL 和 Python 算，模型不做算术 | `analytics.py` |
-| 检索 | 相关度低于 `MIN_SCORE` 就返回空，宁可拒答 | `rag.py` |
-| 提示词 | 明确只能用 `<evidence>`，不许补充 | `agent.py` `SYSTEM_PROMPT` |
-| 展示 | 每个回答都带查询范围或政策编号 | `agent.py` `render_template` |
-
-模板后端完全不会幻觉，因为它只是把结构化结果填进固定文字。真模型后端的风险在于
-改写数字和编造政策，这正是 `SYSTEM_PROMPT` 前两条要挡的。
+A real retrieval example: ask who approves a 12% extra discount, and the
+correct approval matrix ranks second; first is a different section of the same
+document. That is what a reranker is for.
 
 ---
 
-## 权限是怎么做的
+## What could come next
 
-**关键：权限在数据层生效，不是靠提示词。** 用户无权看的数据根本不会进入模型的上下文。
-
-三个地方：
-
-1. `db.run()` 把 `{country_filter}` 替换成用户允许的国家，调用方绕不过去
-2. `db.redact()` 删掉不能看成本的角色的成本列
-3. `rag.PolicyIndex._visible()` 在打分**之前**按 audience 和 country 筛掉文档
-
-只在提示词里写"不要透露价格"是不可靠的。
+1. **Follow-up questions** — "and France?" should work
+2. **Price simulation** — needs elasticity estimates, which do not exist yet
+3. **Draft a price change proposal** — output a form for a human to approve
+4. **Similar-product matching** — attributes plus embeddings, for new products
+5. **Audit and compliance** — under EU competition law a supplier generally
+   cannot set a dealer's resale price, so any outward-facing output needs legal
+   review
 
 ---
 
-## 已知的简化
+## Disclaimer
 
-这是原型，下面几点在生产环境要换掉：
-
-| 现在 | 生产环境 |
-|---|---|
-| TF-IDF 检索 | 多语言 embedding 模型 + BM25 混合 + reranker |
-| 中英词表做查询扩展（`rag.GLOSSARY`） | 多语言 embedding 就不需要这张表了 |
-| 关键词路由（`agent.route`） | LLM function calling / tool use |
-| 写死的用户表（`auth.USERS`） | 公司 SSO / IAM |
-| SQLite | BigQuery、Snowflake 等 |
-| 无对话历史 | 带 `conversation_id` 的多轮，并做问题改写 |
-| 无审计日志 | 记录谁问了什么、查了哪些数据、谁批准了什么 |
-
-检索质量的一个真实例子：问"12% 的额外折扣需要谁批准"，正确的审批表排在第二位，
-排第一的是同一文档的另一节。这就是为什么生产环境需要 reranker。
-
----
-
-## 下一步可以加什么
-
-1. **多轮对话** — "那法国呢？" 要能接上上一句
-2. **价格模拟** — "涨 3% 会怎样"，需要价格弹性假设
-3. **草拟调价提案** — 输出一个待人工审批的表单
-4. **相似产品匹配** — 用属性 + embedding 找可比产品
-5. **审计与合规** — 欧盟竞争法下，供应商一般不能规定经销商的转售价，
-   任何价格建议都要法务过一遍
-
----
-
-## 免责
-
-数据、产品名、政策文档全部虚构，仅用于演示技术架构。
+The data, product names and policy documents are entirely fictional. They exist
+to demonstrate the architecture.
