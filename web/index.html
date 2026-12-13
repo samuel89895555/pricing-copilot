@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pricing Copilot — prototype</title>
+<style>
+  :root{
+    --bg:#faf9f7; --card:#ffffff; --ink:#1d1c1a; --muted:#6c6a66;
+    --line:#e3e0da; --accent:#8c2219; --accent-soft:#fbeeec;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,
+       "Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif}
+  header{background:var(--accent);color:#fff;padding:14px 20px;
+         display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  header h1{font-size:17px;margin:0;font-weight:600;letter-spacing:.2px}
+  header .tag{font-size:12px;background:rgba(255,255,255,.18);
+              padding:2px 8px;border-radius:10px}
+  main{max-width:900px;margin:0 auto;padding:20px}
+  .bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;
+       background:var(--card);border:1px solid var(--line);
+       border-radius:10px;padding:12px 14px;margin-bottom:16px}
+  .bar label{font-size:13px;color:var(--muted)}
+  select{font:inherit;padding:6px 8px;border:1px solid var(--line);
+         border-radius:6px;background:#fff}
+  .scope{font-size:12px;color:var(--muted)}
+  .scope b{color:var(--ink);font-weight:600}
+  #log{display:flex;flex-direction:column;gap:14px;margin-bottom:16px}
+  .msg{border:1px solid var(--line);border-radius:10px;padding:14px 16px;
+       background:var(--card);overflow-x:auto}
+  .msg.me{background:var(--accent-soft);border-color:#f0d9d6;align-self:flex-end;
+          max-width:80%}
+  .msg .who{font-size:11px;text-transform:uppercase;letter-spacing:.6px;
+            color:var(--muted);margin-bottom:6px}
+  .msg table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  .msg th,.msg td{border:1px solid var(--line);padding:5px 8px;text-align:left}
+  .msg th{background:#f4f2ee;font-weight:600}
+  .msg blockquote{margin:8px 0;padding:8px 12px;border-left:3px solid var(--line);
+                  color:var(--muted);font-size:13px}
+  .msg hr{border:none;border-top:1px solid var(--line);margin:12px 0}
+  .msg code{background:#f4f2ee;padding:1px 4px;border-radius:3px;font-size:13px}
+  .meta{font-size:11px;color:var(--muted);margin-top:8px;
+        display:flex;gap:8px;flex-wrap:wrap}
+  .pill{background:#f4f2ee;border-radius:10px;padding:1px 8px}
+  form{display:flex;gap:8px}
+  input[type=text]{flex:1;font:inherit;padding:10px 12px;
+                   border:1px solid var(--line);border-radius:8px}
+  button{font:inherit;padding:10px 18px;border:none;border-radius:8px;
+         background:var(--accent);color:#fff;cursor:pointer}
+  button:disabled{opacity:.5;cursor:default}
+  .examples{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 18px}
+  .examples button{background:#fff;color:var(--ink);border:1px solid var(--line);
+                   font-size:13px;padding:5px 10px;border-radius:14px}
+  footer{max-width:900px;margin:0 auto;padding:0 20px 40px;
+         font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pricing Copilot</h1>
+  <span class="tag">prototype</span>
+  <span class="tag" id="backendTag">backend: …</span>
+</header>
+
+<main>
+  <div class="bar">
+    <label for="who">登录身份</label>
+    <select id="who"></select>
+    <span class="scope" id="scope"></span>
+  </div>
+
+  <div class="examples" id="examples"></div>
+  <div id="log"></div>
+
+  <form id="form">
+    <input type="text" id="q" maxlength="1000" autocomplete="off"
+           placeholder="问点什么，例如：这个月有哪些价格异常？">
+    <button id="send">发送</button>
+  </form>
+</main>
+
+<footer>
+  数据为虚构，仅用于演示。切换身份可以看到权限如何改变回答。
+</footer>
+
+<script>
+const log = document.getElementById('log');
+const who = document.getElementById('who');
+const scope = document.getElementById('scope');
+const form = document.getElementById('form');
+const qbox = document.getElementById('q');
+const sendBtn = document.getElementById('send');
+let users = [];
+
+/* 最小 markdown 渲染：表格、加粗、引用、分隔线、列表 */
+function md(src){
+  const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const lines = src.split('\n');
+  let out = [], i = 0;
+  while(i < lines.length){
+    const line = lines[i];
+    if(/^\|.*\|$/.test(line.trim()) && /^\|[\s\-:|]+\|$/.test((lines[i+1]||'').trim())){
+      const head = line.trim().slice(1,-1).split('|');
+      i += 2;
+      const body = [];
+      while(i < lines.length && /^\|.*\|$/.test(lines[i].trim())){
+        body.push(lines[i].trim().slice(1,-1).split('|')); i++;
+      }
+      out.push('<table><thead><tr>' +
+        head.map(c=>'<th>'+inline(c.trim())+'</th>').join('') +
+        '</tr></thead><tbody>' +
+        body.map(r=>'<tr>'+r.map(c=>'<td>'+inline(c.trim())+'</td>').join('')+'</tr>').join('') +
+        '</tbody></table>');
+      continue;
+    }
+    if(line.trim() === '---'){ out.push('<hr>'); i++; continue; }
+    if(line.startsWith('> ')){
+      const buf = [];
+      while(i < lines.length && lines[i].startsWith('> ')){ buf.push(lines[i].slice(2)); i++; }
+      out.push('<blockquote>'+inline(buf.join(' '))+'</blockquote>');
+      continue;
+    }
+    if(line.startsWith('- ')){
+      const buf = [];
+      while(i < lines.length && lines[i].startsWith('- ')){ buf.push(lines[i].slice(2)); i++; }
+      out.push('<ul>'+buf.map(b=>'<li>'+inline(b)+'</li>').join('')+'</ul>');
+      continue;
+    }
+    if(line.trim() === ''){ i++; continue; }
+    const buf = [];
+    while(i < lines.length && lines[i].trim() !== '' && !lines[i].startsWith('- ')
+          && !lines[i].startsWith('> ') && !/^\|/.test(lines[i].trim())
+          && lines[i].trim() !== '---'){ buf.push(lines[i]); i++; }
+    out.push('<p>'+inline(buf.join(' '))+'</p>');
+  }
+  function inline(s){
+    return esc(s)
+      .replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
+      .replace(/`(.+?)`/g,'<code>$1</code>');
+  }
+  return out.join('');
+}
+
+function bubble(text, mine, meta){
+  const d = document.createElement('div');
+  d.className = 'msg' + (mine ? ' me' : '');
+  d.innerHTML = '<div class="who">' + (mine ? '你' : 'Copilot') + '</div>' +
+                (mine ? '<p>'+text.replace(/</g,'&lt;')+'</p>' : md(text)) +
+                (meta || '');
+  log.appendChild(d);
+  d.scrollIntoView({behavior:'smooth', block:'end'});
+}
+
+function metaBar(r){
+  const pills = [];
+  if(r.intent) pills.push('intent: ' + r.intent);
+  if(r.countries && r.countries.length) pills.push('scope: ' + r.countries.join(','));
+  if(r.backend) pills.push('generation: ' + r.backend);
+  (r.policies || []).forEach(p => pills.push(p.doc_id + ' (' + p.score + ')'));
+  return '<div class="meta">' +
+    pills.map(p => '<span class="pill">'+p+'</span>').join('') + '</div>';
+}
+
+async function ask(question){
+  bubble(question, true);
+  qbox.value = '';
+  sendBtn.disabled = true;
+  try{
+    const res = await fetch('/api/chat', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({question, user_id: who.value})
+    });
+    if(!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    bubble(data.answer, false, metaBar(data));
+  }catch(e){
+    bubble('出错了：' + e.message + '。请稍后再试。', false);
+  }finally{
+    sendBtn.disabled = false;
+    qbox.focus();
+  }
+}
+
+form.onsubmit = e => {
+  e.preventDefault();
+  const v = qbox.value.trim();
+  if(v) ask(v);
+};
+
+function paintScope(){
+  const u = users.find(x => x.user_id === who.value);
+  if(!u) return;
+  scope.innerHTML = '角色 <b>' + u.role + '</b> · 国家 <b>' + u.countries.join(', ') +
+                    '</b> · 成本与毛利 <b>' + (u.can_see_cost ? '可见' : '不可见') + '</b>';
+}
+
+(async function init(){
+  users = await (await fetch('/api/users')).json();
+  who.innerHTML = users.map(u =>
+    '<option value="'+u.user_id+'">'+u.display_name+'</option>').join('');
+  who.onchange = paintScope;
+  paintScope();
+
+  const meta = await (await fetch('/api/meta')).json();
+  document.getElementById('backendTag').textContent = 'backend: ' + meta.backend;
+  document.getElementById('examples').innerHTML = meta.examples
+    .map(x => '<button type="button">'+x+'</button>').join('');
+  document.querySelectorAll('#examples button').forEach(b => {
+    b.onclick = () => ask(b.textContent);
+  });
+
+  bubble('你好。我是定价助手（原型，数据为虚构）。\n\n' +
+         '我能做三件事：拆解毛利变化、找价格异常、查定价政策。' +
+         '所有数字都由数据库算出来，回答会标明来源。\n\n' +
+         '换上面的身份可以看到权限如何改变我的回答。', false);
+})();
+</script>
+</body>
+</html>
