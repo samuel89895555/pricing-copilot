@@ -117,7 +117,7 @@ def _today() -> str:
     return date.today().isoformat()
 
 
-def gather(user: User, question: str) -> dict:
+def gather(user: User, question: str, lang: str = "zh") -> dict:
     months = db.available_months()
     requested_country = detect_country(question)
     countries, denial = resolve_countries(user, requested_country)
@@ -132,14 +132,14 @@ def gather(user: User, question: str) -> dict:
     tool = None
 
     if intent == "margin_bridge":
-        tool = analytics.margin_bridge(user, countries, category, m_prev, m_curr)
+        tool = analytics.margin_bridge(user, countries, category, m_prev, m_curr, lang)
     elif intent == "anomalies":
-        tool = analytics.find_anomalies(user, countries, m_curr, m_prev)
+        tool = analytics.find_anomalies(user, countries, m_curr, m_prev, 15, lang)
     elif intent == "product":
         sku = "KP-" + SKU_RE.search(question).group(1)
         tool = analytics.product_overview(user, countries, sku, m_curr)
     elif intent == "repricing":
-        tool = analytics.repricing_backlog(user, countries, m_curr, _today())
+        tool = analytics.repricing_backlog(user, countries, m_curr, _today(), lang)
     elif intent == "competitive":
         tool = analytics.competitive_position(user, countries, category,
                                               m_curr, _today())
@@ -186,7 +186,12 @@ def render_template(user: User, ev: dict, lang: str = "zh") -> str:
     tool = ev["tool"]
     parts = []
 
-    if tool and tool["tool"] == "margin_bridge" and tool["summary"]:
+    # 工具自己说明了为什么没有结果 (权限不足、范围内没数据), 就用它的说法。
+    # 掉进下面的兜底会让用户以为是问题没问对。
+    if tool and tool.get("note") and not tool["rows"]:
+        parts.append(tool["note"])
+
+    elif tool and tool["tool"] == "margin_bridge" and tool["summary"]:
         s = tool["summary"]
         cat_label = s["category"] or i18n.t(lang, "all_categories")
         parts.append(
@@ -290,15 +295,20 @@ def render_template(user: User, ev: dict, lang: str = "zh") -> str:
             parts.append(tool["note"])
         else:
             s = tool["summary"]
-            head = "| 国家 | 标价 | 净价 |" + (" 成本 | 毛利率 |" if user.can_see_cost else "")
-            sep = "|---|---|---|" + ("---|---|" if user.can_see_cost else "")
+            head = (f"| {i18n.t(lang,'h_country')} | {i18n.t(lang,'h_list_price')} | "
+                    f"{i18n.t(lang,'h_net_price')} |")
+            sep = "|---|---|---|"
+            if user.can_see_cost:
+                head += f" {i18n.t(lang,'h_cost')} | {i18n.t(lang,'h_margin_pct')} |"
+                sep += "---|---|"
             lines = []
             for r in tool["rows"]:
                 line = f"| {r['country']} | €{r['list_price']} | €{r['net_price']} |"
                 if user.can_see_cost:
                     line += f" €{r['unit_cost']} | {r['margin_pct']}% |"
                 lines.append(line)
-            parts.append(f"**{s['sku']} — {s['name']}**（{s['tier']}，{s['month']}）\n\n"
+            parts.append(i18n.t(lang, "product_header", sku=s["sku"], name=s["name"],
+                                tier=s["tier"], month=s["month"]) + "\n\n"
                          + "\n".join([head, sep] + lines))
 
     # 政策摘录只在真的相关时才贴出来。
@@ -311,12 +321,8 @@ def render_template(user: User, ev: dict, lang: str = "zh") -> str:
                      f"（更新于 {p['updated']}）")
 
     if not parts:
-        return ("我在你的权限范围内没有找到能回答这个问题的数据或政策。\n\n"
-                "可以试试：\n"
-                "- 为什么 11 月德国摄像头类的毛利下降了？\n"
-                "- 这个月有哪些价格异常？\n"
-                "- 12% 的额外折扣需要谁批准？\n"
-                "- KP-10007 在各国的价格是多少？")
+        return (i18n.t(lang, "fallback") + "\n"
+                + "\n".join(f"- {e}" for e in i18n.examples(lang)))
 
     # 来源
     srcs = []
@@ -457,7 +463,7 @@ def backend_name() -> str:
 
 
 def answer(user: User, question: str, lang: str = "zh") -> dict:
-    ev = gather(user, question)
+    ev = gather(user, question, lang)
     backend = backend_name()
     if ev.get("denial"):
         text = ev["denial"]

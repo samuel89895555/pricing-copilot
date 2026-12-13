@@ -297,6 +297,66 @@ def test_new_tools_respect_permissions():
     assert all(r["country"] == "DE" for r in res.rows), "越权返回了别国数据"
 
 
+# ---------------- 9. 权限不足时要优雅失败, 不能崩 ----------------
+
+def test_no_tool_crashes_for_a_user_without_cost_access():
+    """
+    权限层会把成本列删掉。任何假设这一列还在的计算都会 KeyError -> 500。
+    失败要失败得清楚: 返回一句说明, 不是抛异常。
+    """
+    sales = get_user("sales_de")
+    calls = {
+        "margin_bridge": lambda: analytics.margin_bridge(
+            sales, ["DE"], None, "2026-10", "2026-11"),
+        "find_anomalies": lambda: analytics.find_anomalies(
+            sales, ["DE"], "2026-11", "2026-10"),
+        "repricing_backlog": lambda: analytics.repricing_backlog(
+            sales, ["DE"], "2026-11", "2026-12-14"),
+        "product_overview": lambda: analytics.product_overview(
+            sales, ["DE"], "KP-10007", "2026-11"),
+        "competitive_position": lambda: analytics.competitive_position(
+            sales, ["DE"], None, "2026-11", "2026-12-14"),
+    }
+    broken = []
+    for name, call in calls.items():
+        try:
+            res = call()
+        except Exception as e:
+            broken.append(f"{name} 抛了 {type(e).__name__}: {e}")
+            continue
+        # 用到成本的工具必须给出说明, 不能默默返回空
+        if name in ("margin_bridge", "find_anomalies", "repricing_backlog"):
+            if res.rows or not res.note:
+                broken.append(f"{name} 没有说明为什么没有结果")
+    assert not broken, "\n  " + "\n  ".join(broken)
+
+
+def test_answer_never_raises_for_any_role_and_language():
+    """端到端: 四个角色 x 三种语言 x 每类问题, 一个异常都不能有。"""
+    from app.agent import answer as answer_fn
+    questions = [
+        "Why did the camera margin drop in Germany in November?",
+        "What price anomalies are there this month?",
+        "Which cost increases have we not passed on yet?",
+        "How do our prices compare with competitors?",
+        "What is the price of KP-10007?",
+        "Who approves a 12% extra discount?",
+        "blah blah unrelated",
+    ]
+    broken = []
+    for uid in ("analyst_de", "analyst_fr", "manager_eu", "sales_de"):
+        for lang in ("zh", "en", "nl"):
+            for q in questions:
+                try:
+                    r = answer_fn(get_user(uid), q, lang)
+                except Exception as e:
+                    broken.append(f"{uid}/{lang}: {q!r} -> {type(e).__name__}: {e}")
+                    continue
+                if not r["answer"].strip():
+                    broken.append(f"{uid}/{lang}: {q!r} -> 空回答")
+    assert not broken, "\n  " + "\n  ".join(broken[:10])
+
+
 def _run_all():
     fns = [v for k, v in sorted(globals().items())
            if k.startswith("test_") and callable(v)]

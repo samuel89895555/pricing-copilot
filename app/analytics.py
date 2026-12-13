@@ -9,7 +9,7 @@
 import statistics
 from dataclasses import dataclass
 
-from . import db
+from . import db, i18n
 from .auth import User
 
 # ---------- 规则阈值 (真实项目里应该和业务一起定) ----------
@@ -62,7 +62,8 @@ WHERE {country_filter} AND p.month = ?
 
 
 def margin_bridge(user: User, countries: list[str], category: str | None,
-                  month_from: str, month_to: str) -> ToolResult:
+                  month_from: str, month_to: str,
+                  lang: str = "zh") -> ToolResult:
     """
     把两个月之间的毛利变化拆成 价格 / 成本 / 量与结构 三部分。
 
@@ -73,6 +74,12 @@ def margin_bridge(user: User, countries: list[str], category: str | None,
     三项相加等于两期毛利之差 (只统计两期都有的 SKU)。
     新增和消失的 SKU 单独列出。
     """
+    # 没有成本就算不出毛利。权限层已经把 unit_cost 列删掉了,
+    # 这里不挡住就会 KeyError -> 500。失败要失败得清楚。
+    if not user.can_see_cost:
+        return ToolResult("margin_bridge", "毛利分解", [], {}, [],
+                          note=i18n.t(lang, "no_cost_permission"))
+
     cat = category or ""
     base = {(r["sku"], r["country"]): r
             for r in db.run(user, MARGIN_SQL, (month_from, cat, cat), countries)}
@@ -193,7 +200,8 @@ def _median_prices(month: str) -> dict:
 
 
 def find_anomalies(user: User, countries: list[str], month: str,
-                   prev_month: str, limit: int = 15) -> ToolResult:
+                   prev_month: str, limit: int = 15,
+                   lang: str = "zh") -> ToolResult:
     if not user.can_see_cost:
         return ToolResult("find_anomalies", "价格异常", [], {},
                           [], note="异常检测需要成本数据, 你的角色没有这个权限。")
@@ -390,11 +398,11 @@ def _days_between(a: str, b: str) -> int:
 
 
 def repricing_backlog(user: User, countries: list[str], month: str,
-                      as_of: str) -> ToolResult:
+                      as_of: str, lang: str = "zh") -> ToolResult:
     """哪些已生效的成本上涨还没反映到售价里, 拖了多久, 每年损失多少。"""
     if not user.can_see_cost:
         return ToolResult("repricing_backlog", "调价积压", [], {}, [],
-                          note="这个分析需要成本数据, 你的角色没有这个权限。")
+                          note=i18n.t(lang, "no_cost_permission"))
 
     rows = db.run(user, BACKLOG_SQL, (month, as_of), countries)
 
