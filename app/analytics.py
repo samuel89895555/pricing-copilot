@@ -127,7 +127,7 @@ def margin_bridge(user: User, countries: list[str], category: str | None,
         "month_from": month_from,
         "month_to": month_to,
         "countries": countries,
-        "category": category or "全部类别",
+        "category": category,
         "gross_margin_from": round(gm0, 2),
         "gross_margin_to": round(gm1, 2),
         "gross_margin_change": round(gm1 - gm0, 2),
@@ -344,3 +344,186 @@ def search_products(user: User, countries: list[str], term: str) -> ToolResult:
     return ToolResult("search_products", "产品搜索", rows,
                       {"term": term, "n": len(rows)},
                       [{"type": "query", "ref": "products", "detail": f"关键词 {term}"}])
+
+
+# ------------------------------------------------------------------
+# 4. 调价积压 —— 需要 join 两个数据源
+#
+# 采购系统说"成本从这天起涨了", 定价系统说"价格当时变没变"。
+# 单看任何一边都答不了"哪些涨价还没传导、拖了多久、每年损失多少"。
+# POL-003 规定成本上涨后 30 天内必须复审价格。
+# ------------------------------------------------------------------
+
+BACKLOG_SQL = """
+WITH scope AS (
+    SELECT * FROM pricing p WHERE {country_filter}
+),
+latest AS (
+    SELECT s.sku, s.country, s.net_price, s.unit_cost, s.qty
+    FROM scope s
+    WHERE s.month = ?
+)
+SELECT cc.change_id, cc.supplier, cc.sku, pr.name, pr.category, pr.tier,
+       cc.country, cc.old_cost, cc.new_cost, cc.pct_change,
+       cc.announced_date, cc.effective_date, cc.reason,
+       l.net_price, l.unit_cost, l.qty,
+       before_p.net_price AS price_before_change
+FROM cost_changes cc
+JOIN latest l   ON l.sku = cc.sku AND l.country = cc.country
+JOIN products pr ON pr.sku = cc.sku
+LEFT JOIN pricing before_p
+       ON before_p.sku = cc.sku AND before_p.country = cc.country
+      -- 每条变更各自取生效日的前一个月, 不能用一个固定月份:
+      -- 否则生效当月的价格会被当成"涨价前", 已传导的也会被误判
+      AND before_p.month = strftime('%Y-%m', date(cc.effective_date, '-1 day'))
+WHERE cc.effective_date <= ?
+"""
+
+REPRICE_DEADLINE_DAYS = 30      # POL-003
+
+
+def _days_between(a: str, b: str) -> int:
+    from datetime import date
+    ya, ma, da = (int(x) for x in a.split("-"))
+    yb, mb, db_ = (int(x) for x in b.split("-"))
+    return (date(yb, mb, db_) - date(ya, ma, da)).days
+
+
+def repricing_backlog(user: User, countries: list[str], month: str,
+                      as_of: str) -> ToolResult:
+    """哪些已生效的成本上涨还没反映到售价里, 拖了多久, 每年损失多少。"""
+    if not user.can_see_cost:
+        return ToolResult("repricing_backlog", "调价积压", [], {}, [],
+                          note="这个分析需要成本数据, 你的角色没有这个权限。")
+
+    rows = db.run(user, BACKLOG_SQL, (month, as_of), countries)
+
+    findings = []
+    for r in rows:
+        # 价格从涨价前到现在有没有动过
+        before = r["price_before_change"]
+        moved = before is not None and abs(r["net_price"] - before) / before > 0.005
+        days = _days_between(r["effective_date"], as_of)
+        overdue = (not moved) and r["pct_change"] > 0 and days > REPRICE_DEADLINE_DAYS
+        if not overdue:
+            continue
+        at_risk = (r["new_cost"] - r["old_cost"]) * r["qty"] * 12
+        findings.append({
+            "change_id": r["change_id"],
+            "sku": r["sku"],
+            "name": r["name"],
+            "category": r["category"],
+            "country": r["country"],
+            "supplier": r["supplier"],
+            "pct_change": round(r["pct_change"] * 100, 1),
+            "effective_date": r["effective_date"],
+            "days_since_effective": days,
+            "annual_margin_at_risk": round(at_risk, 2),
+            "reason": r["reason"],
+            "policy": "POL-003",
+        })
+
+    findings.sort(key=lambda f: -f["annual_margin_at_risk"])
+    total = round(sum(f["annual_margin_at_risk"] for f in findings), 2)
+
+    summary = {
+        "as_of": as_of,
+        "countries": countries,
+        "deadline_days": REPRICE_DEADLINE_DAYS,
+        "total_findings": len(findings),
+        "total_annual_margin_at_risk": total,
+        "cost_changes_checked": len(rows),
+    }
+    evidence = [{
+        "type": "query",
+        "ref": "cost_changes + pricing + products",
+        "detail": (f"采购系统的成本变更 {len(rows)} 条 (生效日 <= {as_of}), "
+                   f"与 {month} 的售价比对, 国家 {','.join(countries)}"),
+    }]
+    return ToolResult("repricing_backlog", "调价积压", findings[:15],
+                      summary, evidence)
+
+
+# ------------------------------------------------------------------
+# 5. 竞争力 —— 需要 join 第三个数据源
+#
+# 竞品数据的难点不是算, 是它覆盖不全、可能过期、匹配可能是错的。
+# 所以这里把覆盖率和低置信度匹配一起报出来, 而不是只给一个漂亮的指数。
+# ------------------------------------------------------------------
+
+COMPETITIVE_SQL = """
+WITH scope AS (
+    SELECT * FROM pricing p WHERE {country_filter}
+),
+latest AS (
+    SELECT s.sku, s.country, s.net_price FROM scope s WHERE s.month = ?
+)
+SELECT l.sku, pr.name, pr.category, pr.tier, l.country, l.net_price,
+       cp.competitor, cp.competitor_price, cp.collected_date,
+       cp.match_confidence
+FROM latest l
+JOIN products pr ON pr.sku = l.sku
+LEFT JOIN competitor_prices cp
+       ON cp.sku = l.sku AND cp.country = l.country
+WHERE (? = '' OR pr.category = ?)
+"""
+
+MIN_MATCH_CONFIDENCE = 0.80
+STALE_AFTER_DAYS = 60
+
+
+def competitive_position(user: User, countries: list[str], category: str | None,
+                         month: str, as_of: str) -> ToolResult:
+    cat = category or ""
+    rows = db.run(user, COMPETITIVE_SQL, (month, cat, cat), countries)
+
+    skus = {(r["sku"], r["country"]) for r in rows}
+    with_match, usable, stale, low_conf = set(), [], 0, 0
+
+    for r in rows:
+        if r["competitor"] is None:
+            continue
+        with_match.add((r["sku"], r["country"]))
+        if r["match_confidence"] < MIN_MATCH_CONFIDENCE:
+            low_conf += 1
+            continue
+        if _days_between(r["collected_date"], as_of) > STALE_AFTER_DAYS:
+            stale += 1
+            continue
+        usable.append({
+            "sku": r["sku"], "name": r["name"], "category": r["category"],
+            "country": r["country"], "competitor": r["competitor"],
+            "net_price": round(r["net_price"], 2),
+            "competitor_price": round(r["competitor_price"], 2),
+            "price_index": round(r["net_price"] / r["competitor_price"] * 100, 1),
+            "match_confidence": r["match_confidence"],
+            "collected_date": r["collected_date"],
+        })
+
+    usable.sort(key=lambda x: -x["price_index"])
+    indices = [u["price_index"] for u in usable]
+    median_index = round(statistics.median(indices), 1) if indices else None
+
+    summary = {
+        "month": month,
+        "countries": countries,
+        "category": category,
+        "skus_in_scope": len(skus),
+        "skus_with_any_match": len(with_match),
+        "coverage_pct": round(len(with_match) / len(skus) * 100, 1) if skus else 0,
+        "usable_comparisons": len(usable),
+        "dropped_low_confidence": low_conf,
+        "dropped_stale": stale,
+        "median_price_index": median_index,
+        "min_match_confidence": MIN_MATCH_CONFIDENCE,
+        "stale_after_days": STALE_AFTER_DAYS,
+    }
+    evidence = [{
+        "type": "query",
+        "ref": "pricing + products + competitor_prices",
+        "detail": (f"{month} 的售价与竞品采集价比对, 国家 {','.join(countries)}, "
+                   f"类别 {category or '全部'}; 覆盖 {len(with_match)}/{len(skus)} 个组合, "
+                   f"剔除低置信度 {low_conf} 条、过期 {stale} 条"),
+    }]
+    return ToolResult("competitive_position", "竞争力", usable[:12], summary,
+                      evidence)

@@ -127,14 +127,75 @@ def build_products():
     return products
 
 
-def build_pricing(products):
+
+# ------------------------------------------------------------------
+# 数据源 2: 供应商成本变更 (事件粒度, 来自采购系统)
+#
+# 和月度价格快照不是一个粒度: 一条记录是一次涨价公告, 有公告日和生效日。
+# 价格表和这张表由同一批事件生成, 所以两边对得上 —— 真实世界里
+# 这两个系统往往对不上, 对账本身就是这类项目的一大块工作量。
+# ------------------------------------------------------------------
+
+MONTH_START = {m: f"{m}-01" for m in MONTHS}
+
+SUPPLIERS = ["Nordwerk GmbH", "Lumiparts BV", "Hydrofit Sp. z o.o.",
+             "Castline Ltd", "Vista Optics"]
+
+REASONS = ["raw material surcharge", "annual price list update",
+           "freight surcharge", "currency adjustment", "tooling cost recovery"]
+
+
+def build_cost_events(products):
+    """
+    返回 [(sku, country, month_index, pct, passed_on, supplier, reason)]
+    pct 是成本变动比例; passed_on 表示当月是否同步调了价。
+    """
+    rng = random.Random(SEED + 2)
+    by_cat = {}
+    for p in products:
+        by_cat.setdefault(p["category"], []).append(p)
+
+    events = []
+
+    def add(skus, country, i, pct, passed_on):
+        for sku in skus:
+            events.append({
+                "sku": sku, "country": country, "month_index": i,
+                "pct": pct, "passed_on": passed_on,
+                "supplier": rng.choice(SUPPLIERS),
+                "reason": rng.choice(REASONS),
+            })
+
+    cam = [p["sku"] for p in by_cat["Camera kits and monitors"][:6]]
+    lights = [p["sku"] for p in by_cat["Work lighting"][:3]]
+    hoses = [p["sku"] for p in by_cat["Hydraulic hoses"][:2]]
+    horns = [p["sku"] for p in by_cat["Horns"][:2]]
+    beacons = [p["sku"] for p in by_cat["Vehicle protection"][:2]]
+
+    # 没传导的: 这就是 DE 摄像头毛利塌掉的原因
+    add(cam, "DE", 3, 0.04, False)
+    add(cam, "DE", 5, 0.09, False)
+    # 传导了的: 证明检查不是把所有涨价都当问题
+    add(lights, "FR", 2, 0.06, True)
+    add(hoses, "NL", 4, 0.12, True)
+    add(horns, "UK", 3, 0.05, True)
+    # 降价: 按 POL-003 不强制传导
+    add(beacons, "PL", 3, -0.05, False)
+    return events
+
+
+def build_pricing(products, events):
     """每个 SKU x 国家 x 月份一行"""
     rng = random.Random(SEED + 1)
     rows = []
 
+    # 按 (sku, country) 把事件索引起来
+    ev_by_key = {}
+    for e in events:
+        ev_by_key.setdefault((e["sku"], e["country"]), []).append(e)
+
     # 为演示准备的异常清单
     cam = [p for p in products if p["category"] == "Camera kits and monitors"]
-    cost_shock_skus = {p["sku"] for p in cam[:6]}          # 1. 成本涨价未传导 (DE)
     below_cost_sku = [p for p in products
                       if p["category"] == "Work lighting"][2]["sku"]  # 2. 低于成本
     price_jump_sku = [p for p in products
@@ -162,13 +223,15 @@ def build_pricing(products):
                 np_ = net_price
                 q = max(1, int(qty * (0.85 + rng.random() * 0.3)))
 
+                # --- 应用成本变更事件 (和 supplier_cost_changes.csv 同源) ---
+                for e in ev_by_key.get((p["sku"], country), []):
+                    if i >= e["month_index"]:
+                        c = c * (1 + e["pct"])
+                        if e["passed_on"]:
+                            lp = lp * (1 + e["pct"])
+                            np_ = np_ * (1 + e["pct"])
+
                 # --- 埋异常 ---
-                # 1. DE 摄像头: 供应商两次涨价 (9 月 +4%, 11 月再 +9%), 售价一直没动
-                if country == "DE" and p["sku"] in cost_shock_skus:
-                    if i >= 3:
-                        c = c * 1.04
-                    if i >= 5:
-                        c = c * 1.09
                 # 2. 一个工作灯在 NL 卖到低于成本
                 if country == "NL" and p["sku"] == below_cost_sku and i >= 4:
                     np_ = round(c * 0.96, 2)
@@ -202,14 +265,69 @@ def build_pricing(products):
         "below_cost_sku": below_cost_sku,
         "price_jump_sku": price_jump_sku,
         "outlier_sku": outlier_sku,
-        "cost_shock_skus": sorted(cost_shock_skus),
+        "cost_events": len(events),
     }
     return rows, meta
 
 
+
+# ------------------------------------------------------------------
+# 数据源 3: 竞品价格 (覆盖不全, 带匹配置信度)
+#
+# 真实世界里这种数据的问题不是"有没有", 而是:
+#   - 只覆盖一部分 SKU
+#   - 采集时间不一, 有的已经过期
+#   - 产品匹配可能是错的 (包装规格、质量层级不同)
+# 所以带上 match_confidence 和 collected_date, 让下游能判断能不能用。
+# ------------------------------------------------------------------
+
+COMPETITORS = ["AgriParts Direct", "FarmLine", "TracSpares"]
+
+
+def build_competitor_prices(products, pricing_rows):
+    rng = random.Random(SEED + 3)
+    last_month = MONTHS[-1]
+    latest = {(r["sku"], r["country"]): r for r in pricing_rows
+              if r["month"] == last_month}
+
+    out = []
+    for (sku, country), row in latest.items():
+        # 大约 45% 的组合有竞品数据
+        if rng.random() > 0.45:
+            continue
+        for comp in rng.sample(COMPETITORS, rng.choice([1, 1, 2])):
+            # 多数匹配可靠, 约 1/5 不可靠
+            if rng.random() < 0.2:
+                conf = round(rng.uniform(0.55, 0.79), 2)
+                factor = rng.uniform(0.55, 1.6)     # 匹配不准, 价格也离谱
+            else:
+                conf = round(rng.uniform(0.82, 0.98), 2)
+                factor = rng.uniform(0.86, 1.18)
+            # 采集时间: 多数是近期的, 约 1/6 已经过期
+            days_ago = rng.choice([2, 5, 9, 14, 21, 95, 130])
+            out.append({
+                "sku": sku,
+                "country": country,
+                "competitor": comp,
+                "competitor_sku": f"{comp.split()[0][:3].upper()}-{rng.randint(10000, 99999)}",
+                "competitor_price": round(row["net_price"] * factor, 2),
+                "collected_date": _days_before("2026-12-01", days_ago),
+                "match_confidence": conf,
+            })
+    return out
+
+
+def _days_before(iso_date: str, days: int) -> str:
+    from datetime import date, timedelta
+    y, m, d = (int(x) for x in iso_date.split("-"))
+    return (date(y, m, d) - timedelta(days=days)).isoformat()
+
+
 def main():
     products = build_products()
-    rows, meta = build_pricing(products)
+    events = build_cost_events(products)
+    rows, meta = build_pricing(products, events)
+    competitors = build_competitor_prices(products, rows)
 
     with open(HERE / "products.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=["sku", "name", "category", "brand", "tier"])
@@ -223,8 +341,49 @@ def main():
         w.writeheader()
         w.writerows(rows)
 
-    print(f"products.csv : {len(products)} 行")
-    print(f"pricing.csv  : {len(rows)} 行")
+    # 数据源 2: 供应商成本变更
+    with open(HERE / "supplier_cost_changes.csv", "w", newline="",
+              encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=[
+            "change_id", "supplier", "sku", "country", "old_cost", "new_cost",
+            "pct_change", "announced_date", "effective_date", "reason"])
+        w.writeheader()
+        cost_lookup = {(r["sku"], r["country"], r["month"]): r["unit_cost"]
+                       for r in rows}
+        for n, e in enumerate(events, 1):
+            i = e["month_index"]
+            eff_month = MONTHS[i]
+            prev_month = MONTHS[i - 1] if i > 0 else MONTHS[0]
+            old_c = cost_lookup.get((e["sku"], e["country"], prev_month))
+            new_c = cost_lookup.get((e["sku"], e["country"], eff_month))
+            if old_c is None or new_c is None:
+                continue
+            w.writerow({
+                "change_id": f"CC-{2000 + n}",
+                "supplier": e["supplier"],
+                "sku": e["sku"],
+                "country": e["country"],
+                "old_cost": old_c,
+                "new_cost": new_c,
+                "pct_change": round(e["pct"], 4),
+                "announced_date": _days_before(MONTH_START[eff_month], 18),
+                "effective_date": MONTH_START[eff_month],
+                "reason": e["reason"],
+            })
+
+    # 数据源 3: 竞品价格
+    with open(HERE / "competitor_prices.csv", "w", newline="",
+              encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=[
+            "sku", "country", "competitor", "competitor_sku",
+            "competitor_price", "collected_date", "match_confidence"])
+        w.writeheader()
+        w.writerows(competitors)
+
+    print(f"products.csv              : {len(products)} 行")
+    print(f"pricing.csv               : {len(rows)} 行")
+    print(f"supplier_cost_changes.csv : {len(events)} 行 (事件粒度)")
+    print(f"competitor_prices.csv     : {len(competitors)} 行 (覆盖不全)")
     print("埋入的异常:", meta)
 
 

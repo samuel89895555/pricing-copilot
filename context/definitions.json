@@ -1,0 +1,286 @@
+{
+  "_comment": "指标定义的唯一来源。代码和 LLM 读的是同一份：analytics.py 产出的每一个数字字段都必须在这里有定义，模型拿到数字的同时也拿到它的定义。改这里之前先和 Pricing + Finance 确认。",
+  "owner": "Central Pricing",
+  "updated": "2026-12-14",
+  "currency": "EUR",
+  "metrics": {
+    "list_price": {
+      "label": "List price",
+      "formula": "set per SKU per country",
+      "unit": "EUR",
+      "grain": "SKU x country x month",
+      "source": "pricing system",
+      "means": "The catalogue price before any dealer discount.",
+      "watch_out": "Not what we invoice. Margin calculated on list price overstates profitability by roughly the dealer discount."
+    },
+    "net_price": {
+      "label": "Net price",
+      "formula": "list_price - dealer discount",
+      "unit": "EUR",
+      "grain": "SKU x country x month",
+      "source": "pricing system",
+      "means": "What we actually invoice the dealer. This is the revenue line.",
+      "watch_out": "Dealer groups have different standard discounts (POL-001), so net price differs per dealer. Figures here use the average realised net price.",
+      "decided": "Margin is measured on net price, not list price."
+    },
+    "unit_cost": {
+      "label": "Unit cost",
+      "formula": "purchase cost per unit",
+      "unit": "EUR",
+      "grain": "SKU x country x month",
+      "source": "purchasing system",
+      "means": "What we pay the supplier, excluding inbound freight and handling.",
+      "watch_out": "Stock already bought is not restated, so a cost increase shows in the margin before any price change takes effect (POL-003)."
+    },
+    "qty": {
+      "label": "Quantity sold",
+      "formula": "units invoiced in the month",
+      "unit": "units",
+      "grain": "SKU x country x month",
+      "source": "sales system",
+      "means": "Units invoiced, after returns.",
+      "watch_out": "A month with few selling days drags the volume effect down without anything being wrong."
+    },
+    "net_revenue": {
+      "label": "Net revenue",
+      "formula": "net_price * qty",
+      "unit": "EUR",
+      "grain": "any aggregation",
+      "source": "derived",
+      "means": "Invoiced revenue at net prices."
+    },
+    "gross_margin": {
+      "label": "Gross margin",
+      "formula": "(net_price - unit_cost) * qty",
+      "unit": "EUR",
+      "grain": "any aggregation",
+      "source": "derived",
+      "means": "Absolute margin in euros.",
+      "watch_out": "Absolute margin can rise while the percentage falls. Always read the two together."
+    },
+    "margin_pct": {
+      "label": "Gross margin %",
+      "formula": "(net_price - unit_cost) / net_price",
+      "unit": "percent",
+      "grain": "any aggregation",
+      "source": "derived",
+      "means": "Margin as a share of net revenue.",
+      "watch_out": "Divided by net price, not by cost. Dividing by cost gives mark-up, which is a different and larger number.",
+      "decided": "Denominator is net price. Agreed with Finance."
+    },
+    "impact_eur": {
+      "label": "Financial impact",
+      "formula": "gross_margin of the affected rows, over one month",
+      "unit": "EUR",
+      "grain": "finding",
+      "source": "derived",
+      "means": "How much margin the flagged rows carry, used to rank findings so the biggest ones are reviewed first.",
+      "watch_out": "This is the size of the exposure, not the money that would be recovered by fixing it."
+    },
+    "price_effect": {
+      "label": "Price effect",
+      "formula": "sum over SKUs of q1 * (p1 - p0)",
+      "unit": "EUR",
+      "grain": "two-month comparison",
+      "source": "derived",
+      "means": "The part of the margin change caused by our own price changes, valued at current volumes.",
+      "watch_out": "Only covers SKUs present in both months. New and discontinued SKUs are reported separately."
+    },
+    "cost_effect": {
+      "label": "Cost effect",
+      "formula": "sum over SKUs of q1 * (c0 - c1)",
+      "unit": "EUR",
+      "grain": "two-month comparison",
+      "source": "derived",
+      "means": "The part of the margin change caused by purchase cost changes.",
+      "watch_out": "Negative means costs rose. A large negative cost effect with a zero price effect means increases were not passed on (POL-003)."
+    },
+    "volmix_effect": {
+      "label": "Volume and mix effect",
+      "formula": "sum over SKUs of (q1 - q0) * (p0 - c0)",
+      "unit": "EUR",
+      "grain": "two-month comparison",
+      "source": "derived",
+      "means": "The part of the margin change caused by selling more, less, or a different mix.",
+      "watch_out": "Volume and mix are not separated here. A separate mix term needs a reference basket."
+    },
+    "gross_margin_change": {
+      "label": "Gross margin change",
+      "formula": "price_effect + cost_effect + volmix_effect",
+      "unit": "EUR",
+      "grain": "two-month comparison",
+      "source": "derived",
+      "means": "Total change in absolute gross margin between the two months.",
+      "watch_out": "The three effects add up exactly only for SKUs present in both months."
+    },
+    "margin_pct_from": {
+      "label": "Gross margin % (earlier month)",
+      "formula": "gross margin / net revenue, earlier month",
+      "unit": "percent",
+      "grain": "two-month comparison",
+      "source": "derived",
+      "means": "Margin percentage at the start of the comparison."
+    },
+    "margin_pct_to": {
+      "label": "Gross margin % (later month)",
+      "formula": "gross margin / net revenue, later month",
+      "unit": "percent",
+      "grain": "two-month comparison",
+      "source": "derived",
+      "means": "Margin percentage at the end of the comparison."
+    },
+    "days_since_effective": {
+      "label": "Days since cost change took effect",
+      "formula": "as_of date - effective_date",
+      "unit": "days",
+      "grain": "cost change event",
+      "source": "derived from purchasing system",
+      "means": "How long a supplier cost change has been live.",
+      "watch_out": "POL-003 counts from the date the new cost became effective, not from the announcement date."
+    },
+    "annual_margin_at_risk": {
+      "label": "Annual margin at risk",
+      "formula": "(new_cost - old_cost) * monthly qty * 12",
+      "unit": "EUR",
+      "grain": "cost change event",
+      "source": "derived",
+      "means": "Annualised margin lost if a cost increase is never passed on, at current volumes.",
+      "watch_out": "Assumes volume and price stay flat. It sizes the problem, it does not forecast."
+    },
+    "price_index": {
+      "label": "Price index vs competitor",
+      "formula": "our_net_price / competitor_price * 100",
+      "unit": "index",
+      "grain": "SKU x country x competitor",
+      "source": "derived",
+      "means": "100 means we match the competitor. Above 100 means we are more expensive.",
+      "watch_out": "Only computed where a competitor match exists. Coverage is partial and matches below 0.8 confidence are not reliable enough to act on."
+    },
+    "match_confidence": {
+      "label": "Competitor match confidence",
+      "formula": "set by the matching process",
+      "unit": "0 to 1",
+      "grain": "SKU x competitor",
+      "source": "competitor price collection",
+      "means": "How sure we are that the competitor product is the same product.",
+      "watch_out": "Below 0.8 the products may differ in pack size, quality tier or specification. Treat as indicative only."
+    },
+    "pct_change": {
+      "label": "Cost change %",
+      "formula": "(new_cost - old_cost) / old_cost",
+      "unit": "percent",
+      "grain": "cost change event",
+      "source": "purchasing system",
+      "means": "Size of a single supplier cost change.",
+      "watch_out": "POL-003 sets different review deadlines by size: under 3%, 3-10%, above 10%."
+    },
+    "total_annual_margin_at_risk": {
+      "label": "Total annual margin at risk",
+      "formula": "sum of annual_margin_at_risk over all overdue changes",
+      "unit": "EUR",
+      "grain": "backlog",
+      "source": "derived",
+      "means": "Annualised margin lost if none of the overdue cost increases is ever passed on.",
+      "watch_out": "Sizes the backlog, it is not a forecast. Assumes flat volume and no price action."
+    },
+    "cost_changes_checked": {
+      "label": "Cost changes checked",
+      "formula": "count of cost change events in scope",
+      "unit": "count",
+      "grain": "backlog",
+      "source": "purchasing system",
+      "means": "How many supplier cost changes were examined, including those already passed on."
+    },
+    "deadline_days": {
+      "label": "Repricing deadline",
+      "formula": "set by policy",
+      "unit": "days",
+      "grain": "policy constant",
+      "source": "POL-003",
+      "means": "Days allowed to review the price after a cost change takes effect."
+    },
+    "competitor_price": {
+      "label": "Competitor price",
+      "formula": "collected from the competitor",
+      "unit": "EUR",
+      "grain": "SKU x country x competitor",
+      "source": "competitor price collection",
+      "means": "The competitor's selling price for the matched product.",
+      "watch_out": "Their price may include different terms, pack size or service. Comparable only where match_confidence is high."
+    },
+    "coverage_pct": {
+      "label": "Competitor coverage",
+      "formula": "SKU x country combinations with any match / all in scope",
+      "unit": "percent",
+      "grain": "query",
+      "source": "derived",
+      "means": "How much of the range we can actually compare.",
+      "watch_out": "Low coverage means the median index describes a minority of the range. Report it alongside the index, never alone."
+    },
+    "skus_in_scope": {
+      "label": "SKU x country combinations in scope",
+      "formula": "count",
+      "unit": "count",
+      "grain": "query",
+      "source": "derived",
+      "means": "How many product-country combinations the question covers."
+    },
+    "skus_with_any_match": {
+      "label": "Combinations with a competitor match",
+      "formula": "count",
+      "unit": "count",
+      "grain": "query",
+      "source": "derived",
+      "means": "How many have at least one competitor price, before quality filters."
+    },
+    "usable_comparisons": {
+      "label": "Usable comparisons",
+      "formula": "matches passing confidence and freshness filters",
+      "unit": "count",
+      "grain": "query",
+      "source": "derived",
+      "means": "Comparisons good enough to act on."
+    },
+    "dropped_low_confidence": {
+      "label": "Dropped: low match confidence",
+      "formula": "count of matches below the confidence floor",
+      "unit": "count",
+      "grain": "query",
+      "source": "derived",
+      "means": "Matches excluded because the products may not be the same thing."
+    },
+    "dropped_stale": {
+      "label": "Dropped: stale",
+      "formula": "count of matches collected longer ago than the freshness limit",
+      "unit": "count",
+      "grain": "query",
+      "source": "derived",
+      "means": "Matches excluded because the competitor price is too old to trust."
+    },
+    "median_price_index": {
+      "label": "Median price index",
+      "formula": "median of price_index over usable comparisons",
+      "unit": "index",
+      "grain": "query",
+      "source": "derived",
+      "means": "Where we sit against competitors overall. 100 means we match them.",
+      "watch_out": "Median over a partial, filtered sample. Always read it together with coverage_pct."
+    },
+    "min_match_confidence": {
+      "label": "Match confidence floor",
+      "formula": "set by the analysis",
+      "unit": "0 to 1",
+      "grain": "constant",
+      "source": "derived",
+      "means": "Matches below this are not used for the index."
+    },
+    "stale_after_days": {
+      "label": "Freshness limit",
+      "formula": "set by the analysis",
+      "unit": "days",
+      "grain": "constant",
+      "source": "derived",
+      "means": "Competitor prices older than this are not used."
+    }
+  }
+}

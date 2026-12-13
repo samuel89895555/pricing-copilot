@@ -15,7 +15,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app import analytics, db, rag          # noqa: E402
+from app import analytics, db, definitions, rag   # noqa: E402
+import json                                       # noqa: E402
 from app.agent import answer, detect_country, detect_category, route  # noqa: E402
 from app.auth import get_user               # noqa: E402
 
@@ -156,6 +157,144 @@ def test_answer_never_leaks_other_country():
         text = answer(u, q)["answer"]
         for c in ["FR", "NL", "PL", "UK"]:
             assert f"| {c} |" not in text, f"{q} 泄露了 {c}"
+
+
+# ---------------- 6. 定义层 ----------------
+
+def _all_tool_results():
+    u = get_user("manager_eu")
+    return {
+        "margin_bridge": analytics.margin_bridge(u, ALL, None, "2026-10", "2026-11"),
+        "find_anomalies": analytics.find_anomalies(u, ALL, "2026-11", "2026-10"),
+        "product_overview": analytics.product_overview(u, ALL, "KP-10007", "2026-11"),
+        "repricing_backlog": analytics.repricing_backlog(u, ALL, "2026-11", "2026-12-14"),
+        "competitive_position": analytics.competitive_position(
+            u, ALL, None, "2026-11", "2026-12-14"),
+    }
+
+
+def test_every_number_has_a_definition():
+    """
+    工具给模型的每一个数字字段都必须在 context/definitions.json 里有定义。
+    这是整个设计的地基: 模型不用猜 margin 是按净价还是标价算的。
+    """
+    missing = {}
+    for name, res in _all_tool_results().items():
+        undefined = definitions.undefined_metrics(res.to_dict())
+        if undefined:
+            missing[name] = sorted(undefined)
+    assert not missing, f"缺少定义: {missing}"
+
+
+def test_definitions_are_complete():
+    """每条定义都要说清楚: 怎么算、单位、什么意思。"""
+    bad = []
+    for name, d in definitions.all_metrics().items():
+        for field in ("label", "formula", "unit", "means"):
+            if not d.get(field):
+                bad.append(f"{name}.{field}")
+    assert not bad, f"定义不完整: {bad}"
+
+
+def test_definitions_are_actually_sent_to_the_model():
+    """用到哪些指标就发哪些定义, 不是整本字典塞进去。"""
+    res = analytics.margin_bridge(get_user("analyst_de"), ["DE"],
+                                  "Camera kits and monitors", "2026-10", "2026-11")
+    sent = definitions.describe(res.to_dict())
+    assert "cost_effect" in sent and "price_effect" in sent
+    assert "price_index" not in sent, "发了用不上的定义, 上下文被稀释"
+    assert len(sent) < len(definitions.all_metrics())
+
+
+# ---------------- 7. 利益相关者问题清单 ----------------
+
+QUESTIONS_PATH = Path(__file__).resolve().parent.parent / "context" / "questions.json"
+
+
+def _catalogue():
+    return json.loads(QUESTIONS_PATH.read_text(encoding="utf-8"))["questions"]
+
+
+def test_supported_questions_actually_route_correctly():
+    """
+    清单里标了 supported 的问题, 必须真的能路由到它声称的工具。
+    这条测试把"我们支持什么"从 PPT 上的话变成可验证的事实。
+    """
+    bad = []
+    for q in _catalogue():
+        if q["status"] != "supported":
+            continue
+        got = route(q["question"])
+        if got != q["intent"]:
+            bad.append(f'{q["id"]}: "{q["question"]}" -> {got}, 声称 {q["intent"]}')
+    assert not bad, "路由和清单对不上:\n  " + "\n  ".join(bad)
+
+
+def test_catalogue_is_honest():
+    """not_supported 的条目不能填 answered_by, 否则覆盖率是假的。"""
+    bad = []
+    for q in _catalogue():
+        if q["status"] == "not_supported" and q["answered_by"]:
+            bad.append(q["id"])
+        if q["status"] == "supported" and not q["answered_by"]:
+            bad.append(q["id"])
+    assert not bad, f"状态和 answered_by 矛盾: {bad}"
+
+
+def test_catalogue_covers_every_role():
+    roles = set()
+    for q in _catalogue():
+        roles.update(q["asked_by"])
+    declared = set(json.loads(QUESTIONS_PATH.read_text(encoding="utf-8"))["roles"])
+    assert roles <= declared, f"用到了未声明的角色: {roles - declared}"
+    assert len(roles) >= 5, "问题清单应该覆盖多个角色, 不是只问一个人"
+
+
+# ---------------- 8. 多数据源分析 ----------------
+
+def test_repricing_backlog_ignores_changes_already_passed_on():
+    """
+    关键判断: 成本涨了但价格也跟着涨了的, 不算积压。
+    如果这条挂了, 工具会把所有涨价都报成问题, 分析师就不会再用它。
+    """
+    res = analytics.repricing_backlog(get_user("manager_eu"), ALL,
+                                      "2026-11", "2026-12-14")
+    flagged = {(r["sku"], r["country"]) for r in res.rows}
+    # 数据里 FR 工作灯、NL 液压管、UK 喇叭的涨价都当月传导了
+    assert not any(c in ("FR", "NL", "UK") for _, c in flagged), \
+        f"已传导的被误判为积压: {sorted(flagged)}"
+    assert res.summary["total_findings"] > 0, "应该找到 DE 摄像头那批"
+    assert res.summary["cost_changes_checked"] > res.summary["total_findings"]
+
+
+def test_repricing_backlog_respects_deadline():
+    res = analytics.repricing_backlog(get_user("manager_eu"), ALL,
+                                      "2026-11", "2026-12-14")
+    for r in res.rows:
+        assert r["days_since_effective"] > res.summary["deadline_days"]
+        assert r["pct_change"] > 0, "降价不该出现在积压里 (POL-003)"
+
+
+def test_competitive_position_reports_its_own_coverage():
+    """
+    竞品数据覆盖不全。只报中位数指数而不报覆盖率, 会让人以为全品类都比过了。
+    """
+    res = analytics.competitive_position(get_user("manager_eu"), ALL, None,
+                                         "2026-11", "2026-12-14")
+    s = res.summary
+    assert 0 < s["coverage_pct"] < 100, "虚构数据应该是部分覆盖"
+    assert s["dropped_low_confidence"] > 0, "应该有低置信度匹配被剔除"
+    assert s["usable_comparisons"] < s["skus_with_any_match"]
+    for r in res.rows:
+        assert r["match_confidence"] >= analytics.MIN_MATCH_CONFIDENCE
+
+
+def test_new_tools_respect_permissions():
+    sales = get_user("sales_de")
+    assert analytics.repricing_backlog(sales, ["DE"], "2026-11", "2026-12-14").rows == []
+    analyst = get_user("analyst_de")
+    res = analytics.competitive_position(analyst, ALL, None, "2026-11", "2026-12-14")
+    assert all(r["country"] == "DE" for r in res.rows), "越权返回了别国数据"
 
 
 def _run_all():

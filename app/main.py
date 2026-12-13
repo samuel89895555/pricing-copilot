@@ -5,6 +5,7 @@ FastAPI 后端。
 然后打开 http://127.0.0.1:8000
 """
 
+import os
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -16,7 +17,32 @@ from pydantic import BaseModel, Field
 from . import agent, db, i18n
 from .auth import USERS, get_user
 
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = ROOT / "web"
+
+
+def _load_dotenv() -> None:
+    """
+    启动时读项目根目录的 .env, 把里面的值放进环境变量。
+
+    这样 key 不用写进 shell 历史 —— 直接 uvicorn app.main:app --reload 就行。
+    已经存在的环境变量优先, 所以命令行临时覆盖仍然有效。
+    .env 在 .gitignore 里, 不会被提交。
+    """
+    path = ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key and value and key not in os.environ:
+            os.environ[key] = value
+
+
+_load_dotenv()
 
 app = FastAPI(title="Pricing Copilot (prototype)")
 

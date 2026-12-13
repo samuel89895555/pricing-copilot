@@ -1,0 +1,373 @@
+{
+  "_comment": "利益相关者问题清单。这是 JD 任务 2 的产物：先搞清楚他们到底问什么，再决定做什么。示例内容为虚构，真实项目里这张表应该来自访谈记录，每条都要能追溯到具体的人和日期。status 要诚实：not_supported 的条目才是路线图。",
+  "updated": "2026-12-14",
+  "method": "示范用的虚构访谈结果。真实做法：每个角色访谈 3-5 人，让他们回忆上一周实际问过的问题，而不是问他们'你想要什么功能'。",
+  "roles": {
+    "country_analyst": "国家定价分析师：管一个国家的价格，每月要解释毛利变化并提调价方案",
+    "pricing_manager": "定价经理：审批调价，对一个区域的毛利负责",
+    "central_pricing": "总部定价：定规则和目标，跨国比较",
+    "category_manager": "品类经理：对一个品类的组合和供应商负责",
+    "sales": "销售：面对经销商，需要知道卖价和能给多少折扣",
+    "finance": "财务：月结和毛利报表"
+  },
+  "questions": [
+    {
+      "id": "Q01",
+      "question": "Why did gross margin change in my country last month?",
+      "asked_by": [
+        "country_analyst",
+        "pricing_manager",
+        "finance"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "pricing",
+        "products"
+      ],
+      "answered_by": "margin_bridge",
+      "intent": "margin_bridge",
+      "status": "supported",
+      "notes": "月度复审的固定动作。POL-006 规定超过 1.5 个百分点必须解释。"
+    },
+    {
+      "id": "Q02",
+      "question": "Which products should I look at first this month?",
+      "asked_by": [
+        "country_analyst",
+        "pricing_manager"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "pricing",
+        "products"
+      ],
+      "answered_by": "find_anomalies",
+      "intent": "anomalies",
+      "status": "supported",
+      "notes": "按财务影响排序，不按异常条数，否则一堆小问题淹没大问题。"
+    },
+    {
+      "id": "Q03",
+      "question": "Which cost increases have we not passed on yet, and how long overdue are they?",
+      "asked_by": [
+        "country_analyst",
+        "category_manager",
+        "pricing_manager"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "cost_changes",
+        "pricing",
+        "products"
+      ],
+      "answered_by": "repricing_backlog",
+      "intent": "repricing",
+      "status": "supported",
+      "notes": "需要 join 采购系统和定价系统。单看任何一边都答不了。POL-003 给的是 30 天。"
+    },
+    {
+      "id": "Q04",
+      "question": "How do our prices compare with competitors?",
+      "asked_by": [
+        "central_pricing",
+        "category_manager",
+        "pricing_manager"
+      ],
+      "frequency": "quarterly",
+      "needs": [
+        "pricing",
+        "competitor_prices",
+        "products"
+      ],
+      "answered_by": "competitive_position",
+      "intent": "competitive",
+      "status": "supported",
+      "notes": "覆盖率必须和指数一起报。只给中位数指数会让人以为全品类都比过了。"
+    },
+    {
+      "id": "Q05",
+      "question": "What is the price and margin of KP-10007?",
+      "asked_by": [
+        "country_analyst",
+        "sales",
+        "pricing_manager"
+      ],
+      "frequency": "daily",
+      "needs": [
+        "pricing",
+        "products"
+      ],
+      "answered_by": "product_overview",
+      "intent": "product",
+      "status": "supported",
+      "notes": "问得最多的一类。销售看不到成本和毛利。只能按货号查，按产品名查见 Q21。"
+    },
+    {
+      "id": "Q06",
+      "question": "Who approves this level of extra discount?",
+      "asked_by": [
+        "sales",
+        "country_analyst"
+      ],
+      "frequency": "weekly",
+      "needs": [
+        "policies"
+      ],
+      "answered_by": "rag",
+      "intent": "policy",
+      "status": "supported",
+      "notes": "纯政策检索。POL-001。"
+    },
+    {
+      "id": "Q07",
+      "question": "How quickly must we react after a supplier raises the cost?",
+      "asked_by": [
+        "country_analyst",
+        "category_manager"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "policies"
+      ],
+      "answered_by": "rag",
+      "intent": "policy",
+      "status": "supported",
+      "notes": "POL-003。"
+    },
+    {
+      "id": "Q08",
+      "question": "What is the minimum margin for this tier?",
+      "asked_by": [
+        "country_analyst",
+        "pricing_manager"
+      ],
+      "frequency": "weekly",
+      "needs": [
+        "policies"
+      ],
+      "answered_by": "rag",
+      "intent": "policy",
+      "status": "supported",
+      "notes": "POL-002。销售看不到这份文档。"
+    },
+    {
+      "id": "Q09",
+      "question": "Is this price out of line with the other countries?",
+      "asked_by": [
+        "central_pricing",
+        "country_analyst"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "pricing",
+        "products"
+      ],
+      "answered_by": "find_anomalies",
+      "intent": "anomalies",
+      "status": "supported",
+      "notes": "作为异常检测的一类规则（POL-005 的 ±15% 区间）。"
+    },
+    {
+      "id": "Q10",
+      "question": "If I raise this group by 3%, what happens to volume and margin?",
+      "asked_by": [
+        "pricing_manager",
+        "central_pricing"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "pricing",
+        "products",
+        "price_elasticity"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "not_supported",
+      "notes": "需要价格弹性估计，现在没有。不能让模型猜一个弹性出来 —— 这正是最容易产生看起来很专业的假答案的地方。"
+    },
+    {
+      "id": "Q11",
+      "question": "What should the price of this new article be?",
+      "asked_by": [
+        "category_manager",
+        "country_analyst"
+      ],
+      "frequency": "weekly",
+      "needs": [
+        "products",
+        "pricing",
+        "competitor_prices",
+        "attributes"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "not_supported",
+      "notes": "需要可比产品匹配（属性 + embedding）。新品定价是高频需求，优先级应该很高。"
+    },
+    {
+      "id": "Q12",
+      "question": "Which dealers are getting worse terms than their volume justifies?",
+      "asked_by": [
+        "pricing_manager",
+        "central_pricing"
+      ],
+      "frequency": "quarterly",
+      "needs": [
+        "dealer_master",
+        "transactions"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "not_supported",
+      "notes": "需要经销商和交易级数据，现在的数据只到 SKU x 国家 x 月。"
+    },
+    {
+      "id": "Q13",
+      "question": "What did we actually realise after all discounts and rebates?",
+      "asked_by": [
+        "finance",
+        "central_pricing"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "transactions",
+        "rebates"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "partial",
+      "notes": "现在用的是平均净价，没有返利。真实的 price realization 需要交易级数据加年末返利计提。"
+    },
+    {
+      "id": "Q14",
+      "question": "Draft the price change proposal for these articles.",
+      "asked_by": [
+        "country_analyst"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "pricing",
+        "cost_changes",
+        "policies"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "not_supported",
+      "notes": "下一步该做的。输出一个待人工审批的表单，而不是直接改价。"
+    },
+    {
+      "id": "Q15",
+      "question": "Why is this article cheaper than its own components?",
+      "asked_by": [
+        "category_manager"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "pricing",
+        "products",
+        "bill_of_materials"
+      ],
+      "answered_by": "find_anomalies",
+      "intent": "anomalies",
+      "status": "partial",
+      "notes": "现在用'同类别最贵的那个当整套'这个近似，没有真正的 BOM。会漏报也会误报。"
+    },
+    {
+      "id": "Q16",
+      "question": "How much margin did we lose by selling below the minimum?",
+      "asked_by": [
+        "pricing_manager",
+        "finance"
+      ],
+      "frequency": "monthly",
+      "needs": [
+        "pricing",
+        "products"
+      ],
+      "answered_by": "find_anomalies",
+      "intent": "anomalies",
+      "status": "partial",
+      "notes": "现在报的是风险敞口（impact_eur），不是'本可以多赚多少'。两者不一样，定义里写清楚了。"
+    },
+    {
+      "id": "Q17",
+      "question": "Which supplier has raised costs the most this year?",
+      "asked_by": [
+        "category_manager"
+      ],
+      "frequency": "quarterly",
+      "needs": [
+        "cost_changes"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "not_supported",
+      "notes": "数据已经有了（supplier_cost_changes），只差一个按供应商聚合的工具。性价比很高。"
+    },
+    {
+      "id": "Q18",
+      "question": "Is this price change allowed, or does it need approval?",
+      "asked_by": [
+        "country_analyst",
+        "sales"
+      ],
+      "frequency": "weekly",
+      "needs": [
+        "policies",
+        "pricing"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "partial",
+      "notes": "能查到规则（POL-001/002），但不会拿规则去校验一个具体的提案。规则引擎 + RAG 的组合。"
+    },
+    {
+      "id": "Q19",
+      "question": "What should I tell this dealer about why the price went up?",
+      "asked_by": [
+        "sales"
+      ],
+      "frequency": "weekly",
+      "needs": [
+        "pricing",
+        "cost_changes"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "not_supported",
+      "notes": "需要面向外部的措辞，而且绝对不能泄露成本和毛利。权限模型已经挡住了数据，但还需要一个专门的输出模板。"
+    },
+    {
+      "id": "Q20",
+      "question": "Which articles have not been reviewed in over a year?",
+      "asked_by": [
+        "central_pricing"
+      ],
+      "frequency": "quarterly",
+      "needs": [
+        "pricing_history"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "not_supported",
+      "notes": "现在只有 6 个月的数据。需要更长的历史。"
+    },
+    {
+      "id": "Q21",
+      "question": "What does the 7 inch camera kit cost?",
+      "asked_by": [
+        "sales",
+        "country_analyst"
+      ],
+      "frequency": "daily",
+      "needs": [
+        "products",
+        "pricing"
+      ],
+      "answered_by": null,
+      "intent": null,
+      "status": "not_supported",
+      "notes": "按产品名查询。现在只认货号 (KP-xxxxx)。大家平时不记货号，所以这个缺口比看起来严重。需要产品名的模糊匹配。"
+    }
+  ]
+}

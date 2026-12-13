@@ -18,7 +18,7 @@ import re
 import urllib.error
 import urllib.request
 
-from . import analytics, db, i18n, rag
+from . import analytics, db, definitions, i18n, rag
 from .auth import User, resolve_countries
 
 # 词表来自 data/strings.json, 插件读的是同一份, 避免两边不同步。
@@ -76,10 +76,30 @@ def detect_months(text: str, available: list[str]) -> tuple[str, str]:
     return available[-2], available[-1]
 
 
+# 新意图的关键词。放在这里而不是 strings.json, 因为它们是路由逻辑,
+# 不是给用户看的文案。真实项目里这一整套应该换成 LLM function calling。
+REPRICING_WORDS = ["pass on", "passed on", "not passed", "overdue", "backlog",
+                   "repric", "cost increase", "doorberekend", "doorberekenen",
+                   "achterstand", "传导", "调价", "积压", "逾期"]
+COMPETITIVE_WORDS = ["competitor", "competitive", "versus the market", "price index",
+                     "concurrent", "concurrentie", "marktprijs",
+                     "竞品", "竞争", "对手", "市场价"]
+
+
 def route(text: str) -> str:
     low = text.lower()
     if SKU_RE.search(text):
         return "product"
+    # 政策问题经常带着指标词 ("minimum margin 是多少"), 不先判断就会被
+    # 数据工具抢走。这种优先级打架正是关键词路由的固有毛病,
+    # 换成 LLM function calling 就没有这个问题。
+    if any(w in low for w in LEX["policy_phrases"]):
+        return "policy"
+    # 比 anomalies 更具体的意图要先判断, 否则会被 "check" 这类通用词抢走
+    if any(w in low for w in COMPETITIVE_WORDS):
+        return "competitive"
+    if any(w in low for w in REPRICING_WORDS):
+        return "repricing"
     if any(w in low for w in LEX["anomaly_words"]):
         return "anomalies"
     if any(w in low for w in LEX["margin_words"]):
@@ -90,6 +110,12 @@ def route(text: str) -> str:
 # ------------------------------------------------------------------
 # 收集证据
 # ------------------------------------------------------------------
+
+def _today() -> str:
+    """as_of 日期。真实系统里应该用数据的截止日, 不是服务器时间。"""
+    from datetime import date
+    return date.today().isoformat()
+
 
 def gather(user: User, question: str) -> dict:
     months = db.available_months()
@@ -112,6 +138,11 @@ def gather(user: User, question: str) -> dict:
     elif intent == "product":
         sku = "KP-" + SKU_RE.search(question).group(1)
         tool = analytics.product_overview(user, countries, sku, m_curr)
+    elif intent == "repricing":
+        tool = analytics.repricing_backlog(user, countries, m_curr, _today())
+    elif intent == "competitive":
+        tool = analytics.competitive_position(user, countries, category,
+                                              m_curr, _today())
 
     policies = rag.search_policies(user, question, countries, top_k=3)
 
@@ -148,7 +179,7 @@ FLAG_LABELS = {
 }
 
 
-def render_template(user: User, ev: dict) -> str:
+def render_template(user: User, ev: dict, lang: str = "zh") -> str:
     if ev.get("denial"):
         return ev["denial"]
 
@@ -157,8 +188,9 @@ def render_template(user: User, ev: dict) -> str:
 
     if tool and tool["tool"] == "margin_bridge" and tool["summary"]:
         s = tool["summary"]
+        cat_label = s["category"] or i18n.t(lang, "all_categories")
         parts.append(
-            f"**{s['category']} · {','.join(s['countries'])} · "
+            f"**{cat_label} · {','.join(s['countries'])} · "
             f"{s['month_from']} → {s['month_to']}**\n\n"
             f"毛利从 {_eur(s['gross_margin_from'])} 变成 {_eur(s['gross_margin_to'])}，"
             f"变化 {_eur(s['gross_margin_change'])}"
@@ -202,6 +234,56 @@ def render_template(user: User, ev: dict) -> str:
             refs = sorted({r["policy"] for r in tool["rows"]})
             if refs:
                 parts.append("依据的规则：" + "、".join(refs))
+
+    elif tool and tool["tool"] == "repricing_backlog":
+        s = tool["summary"]
+        if not tool["rows"]:
+            parts.append(tool["note"] or i18n.t(lang, "reprice_none",
+                                                as_of=s.get("as_of", "")))
+        else:
+            parts.append(
+                i18n.t(lang, "reprice_line", as_of=s["as_of"],
+                       countries=",".join(s["countries"]),
+                       checked=s["cost_changes_checked"], n=s["total_findings"],
+                       deadline=s["deadline_days"],
+                       risk=_eur(s["total_annual_margin_at_risk"])) + "\n\n"
+                + f"| {i18n.t(lang,'h_sku')} | {i18n.t(lang,'h_country')} | "
+                  f"{i18n.t(lang,'h_supplier')} | {i18n.t(lang,'h_pct')} | "
+                  f"{i18n.t(lang,'h_overdue')} | {i18n.t(lang,'h_risk')} |\n"
+                  "|---|---|---|---|---|---|\n"
+                + "\n".join(
+                    f"| {r['sku']} | {r['country']} | {r['supplier']} | "
+                    f"+{r['pct_change']}% | {r['days_since_effective']}"
+                    f"{i18n.t(lang,'h_days')} | {_eur(r['annual_margin_at_risk'])} |"
+                    for r in tool["rows"][:8]))
+            parts.append(i18n.t(lang, "rules_applied") + "POL-003")
+
+    elif tool and tool["tool"] == "competitive_position":
+        s = tool["summary"]
+        if not tool["rows"]:
+            parts.append(tool["note"] or i18n.t(lang, "comp_none"))
+        else:
+            parts.append(
+                i18n.t(lang, "comp_line", month=s["month"],
+                       countries=",".join(s["countries"]),
+                       category=s["category"] or i18n.t(lang, "all_categories"),
+                       usable=s["usable_comparisons"],
+                       index=s["median_price_index"]) + "\n\n"
+                + f"| {i18n.t(lang,'h_sku')} | {i18n.t(lang,'h_country')} | "
+                  f"{i18n.t(lang,'h_competitor')} | {i18n.t(lang,'h_our_price')} | "
+                  f"{i18n.t(lang,'h_comp_price')} | {i18n.t(lang,'h_index')} |\n"
+                  "|---|---|---|---|---|---|\n"
+                + "\n".join(
+                    f"| {r['sku']} | {r['country']} | {r['competitor']} | "
+                    f"€{r['net_price']} | €{r['competitor_price']} | {r['price_index']} |"
+                    for r in tool["rows"][:8]))
+            # 覆盖率必须和指数一起报, 否则会让人以为全品类都比过了
+            parts.append(i18n.t(lang, "comp_coverage",
+                                coverage=s["coverage_pct"],
+                                matched=s["skus_with_any_match"],
+                                total=s["skus_in_scope"],
+                                low=s["dropped_low_confidence"],
+                                stale=s["dropped_stale"]))
 
     elif tool and tool["tool"] == "product_overview":
         if not tool["rows"]:
@@ -269,6 +351,10 @@ Rules you must follow:
 7. Be short. Lead with the answer. Use a markdown table when comparing.
 8. Price advice is a proposal for a human to approve, never an instruction
    to a dealer about the dealer's own resale price.
+9. <definitions> gives the agreed meaning of every figure in <evidence>.
+   Use those meanings exactly; never redefine a metric or imply a different
+   formula. When a definition has a "watch_out", and it changes how the
+   number should be read, say so in one short clause.
 
 Write your entire answer in {language}, including table headers and labels.
 The evidence may be in another language; translate it rather than copying it."""
@@ -318,7 +404,12 @@ def render_llm(user: User, ev: dict, lang: str) -> str:
             for p in ev["policies"]
         ],
     }
+    # 只给这次用到的指标的定义, 不是整本字典。
+    # 上下文要精准, 塞得多反而稀释了注意力。
+    defs = definitions.describe(evidence)
+
     user_msg = (
+        f"<definitions>\n{json.dumps(defs, ensure_ascii=False, indent=2)}\n</definitions>\n\n"
         f"<evidence>\n{json.dumps(evidence, ensure_ascii=False, indent=2)}\n</evidence>\n\n"
         f"<question>{ev['question']}</question>"
     )
@@ -346,10 +437,10 @@ def render_llm(user: User, ev: dict, lang: str) -> str:
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:300]
         return (f"调用模型失败 (HTTP {e.code}: {detail})，下面是模板版回答：\n\n"
-                + render_template(user, ev))
+                + render_template(user, ev, lang))
     except Exception as e:
         return (f"调用模型失败 ({type(e).__name__}: {e})，下面是模板版回答：\n\n"
-                + render_template(user, ev))
+                + render_template(user, ev, lang))
 
 
 # ------------------------------------------------------------------
@@ -371,7 +462,7 @@ def answer(user: User, question: str, lang: str = "zh") -> dict:
     if ev.get("denial"):
         text = ev["denial"]
     elif backend == "template":
-        text = render_template(user, ev)
+        text = render_template(user, ev, lang)
     else:
         text = render_llm(user, ev, lang)
 

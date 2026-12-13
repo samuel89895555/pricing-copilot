@@ -493,9 +493,21 @@ export function detectMonths(text) {
   return [MONTHS[MONTHS.length - 2], MONTHS[MONTHS.length - 1]];
 }
 
+// 这两类分析要同时查采购系统和竞品采集, 插件的内置数据里没有这些源。
+// 与其糊弄一个答案, 不如明确说"去切后端"。
+const REPRICING_WORDS = ["pass on", "passed on", "not passed", "overdue", "backlog",
+  "repric", "cost increase", "doorberekend", "doorberekenen", "achterstand",
+  "传导", "调价", "积压", "逾期"];
+const COMPETITIVE_WORDS = ["competitor", "competitive", "price index",
+  "concurrent", "concurrentie", "marktprijs", "竞品", "竞争", "对手", "市场价"];
+
 export function route(text) {
   const low = text.toLowerCase();
   if (SKU_RE.test(text)) return "product";
+  // 政策问题经常带着指标词 ("minimum margin 是多少"), 不先判断会被数据工具抢走
+  if ((LEX.policy_phrases || []).some(w => low.includes(w))) return "policy";
+  if (COMPETITIVE_WORDS.some(w => low.includes(w))) return "competitive";
+  if (REPRICING_WORDS.some(w => low.includes(w))) return "repricing";
   if (LEX.anomaly_words.some(w => low.includes(w))) return "anomalies";
   if (LEX.margin_words.some(w => low.includes(w))) return "margin_bridge";
   return "policy";
@@ -516,6 +528,13 @@ export function gather(user, question, l = DEFAULT_LANG) {
   const [mPrev, mCurr] = detectMonths(question);
   const category = detectCategory(question);
   let tool = null;
+
+  // 内置数据里没有采购系统和竞品数据, 老实说明, 不编答案
+  if (intent === "repricing" || intent === "competitive") {
+    return { intent, question, countries, category,
+      month_prev: mPrev, month_curr: mCurr, tool: null,
+      policies: [], denial: null, needsBackend: true };
+  }
 
   if (intent === "margin_bridge")
     tool = marginBridge(user, countries, category, mPrev, mCurr, l);
@@ -547,6 +566,7 @@ function eur(x) {
 
 export function renderTemplate(user, ev, l = DEFAULT_LANG) {
   if (ev.denial) return ev.denial;
+  if (ev.needsBackend) return t(l, "needs_backend");
   const tool = ev.tool;
   const parts = [];
 

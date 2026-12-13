@@ -116,12 +116,25 @@ function metaBar(r) {
 
 // ---------- 提问 ----------
 async function askLocalApi(question, userId, base, lang) {
-  const res = await fetch(base.replace(/\/+$/, "") + "/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, user_id: userId, lang }),
-  });
-  if (!res.ok) throw new Error("HTTP " + res.status);
+  let res;
+  try {
+    res = await fetch(base.replace(/\/+$/, "") + "/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, user_id: userId, lang }),
+    });
+  } catch (e) {
+    // 真正连不上: 服务没起、端口不对、被防火墙挡了
+    const err = new Error(e.message);
+    err.unreachable = true;
+    throw err;
+  }
+  if (!res.ok) {
+    // 连上了但服务端报错。把服务端的说明带出来, 不然只看到一个光秃秃的 500。
+    let detail = "";
+    try { detail = (await res.text()).slice(0, 400); } catch { /* 忽略 */ }
+    throw new Error(`HTTP ${res.status}${detail ? " — " + detail : ""}`);
+  }
   return res.json();
 }
 
@@ -145,8 +158,11 @@ async function ask(question) {
     bubble(data.answer, false, metaBar(data));
   } catch (e) {
     pending.remove();
-    const hint = source.value === "local"
-      ? ui(LANG, "error_local") : ui(LANG, "error_generic");
+    // 分清两件事: 连不上后端, 还是后端自己报错了
+    let hint;
+    if (source.value !== "local") hint = ui(LANG, "error_generic");
+    else if (e.unreachable) hint = ui(LANG, "error_local");
+    else hint = ui(LANG, "error_server");
     bubble(`${hint}\n\n\`${e.message}\``, false);
   } finally {
     sendBtn.disabled = false;

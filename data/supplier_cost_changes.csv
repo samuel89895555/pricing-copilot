@@ -1,0 +1,22 @@
+change_id,supplier,sku,country,old_cost,new_cost,pct_change,announced_date,effective_date,reason
+CC-2001,Castline Ltd,KP-10007,DE,125.06,131.51,0.04,2026-08-14,2026-09-01,tooling cost recovery
+CC-2002,Vista Optics,KP-10014,DE,187.72,196.65,0.04,2026-08-14,2026-09-01,raw material surcharge
+CC-2003,Lumiparts BV,KP-10021,DE,236.86,250.21,0.04,2026-08-14,2026-09-01,currency adjustment
+CC-2004,Lumiparts BV,KP-10028,DE,62.44,66.1,0.04,2026-08-14,2026-09-01,freight surcharge
+CC-2005,Nordwerk GmbH,KP-10035,DE,97.38,100.04,0.04,2026-08-14,2026-09-01,annual price list update
+CC-2006,Nordwerk GmbH,KP-10042,DE,17.55,18.17,0.04,2026-08-14,2026-09-01,tooling cost recovery
+CC-2007,Nordwerk GmbH,KP-10007,DE,132.48,144.65,0.09,2026-10-14,2026-11-01,raw material surcharge
+CC-2008,Lumiparts BV,KP-10014,DE,195.24,214.32,0.09,2026-10-14,2026-11-01,tooling cost recovery
+CC-2009,Hydrofit Sp. z o.o.,KP-10021,DE,250.76,274.55,0.09,2026-10-14,2026-11-01,currency adjustment
+CC-2010,Vista Optics,KP-10028,DE,65.88,72.54,0.09,2026-10-14,2026-11-01,currency adjustment
+CC-2011,Hydrofit Sp. z o.o.,KP-10035,DE,100.72,111.14,0.09,2026-10-14,2026-11-01,freight surcharge
+CC-2012,Nordwerk GmbH,KP-10042,DE,18.19,19.98,0.09,2026-10-14,2026-11-01,freight surcharge
+CC-2013,Hydrofit Sp. z o.o.,KP-10231,FR,28.94,30.45,0.06,2026-07-14,2026-08-01,tooling cost recovery
+CC-2014,Lumiparts BV,KP-10238,FR,49.03,52.77,0.06,2026-07-14,2026-08-01,raw material surcharge
+CC-2015,Vista Optics,KP-10245,FR,70.53,75.68,0.06,2026-07-14,2026-08-01,raw material surcharge
+CC-2016,Vista Optics,KP-10266,NL,11.47,12.75,0.12,2026-09-13,2026-10-01,raw material surcharge
+CC-2017,Hydrofit Sp. z o.o.,KP-10273,NL,17.38,19.52,0.12,2026-09-13,2026-10-01,freight surcharge
+CC-2018,Nordwerk GmbH,KP-10077,UK,8.54,8.96,0.05,2026-08-14,2026-09-01,freight surcharge
+CC-2019,Nordwerk GmbH,KP-10084,UK,10.05,10.76,0.05,2026-08-14,2026-09-01,freight surcharge
+CC-2020,Castline Ltd,KP-10161,PL,47.0,44.09,-0.05,2026-08-14,2026-09-01,raw material surcharge
+CC-2021,Castline Ltd,KP-10168,PL,40.2,38.16,-0.05,2026-08-14,2026-09-01,currency adjustment

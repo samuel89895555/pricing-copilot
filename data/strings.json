@@ -33,7 +33,8 @@
       "assistant": "Copilot",
       "greeting": "你好。我是定价助手（原型，数据为虚构）。\n\n我能做三件事：拆解毛利变化、找价格异常、查定价政策。所有数字都由本地计算得出，回答会标明来源。\n\n换上面的身份可以看到权限如何改变我的回答。",
       "error_local": "连不上本地后端。确认已经运行 uvicorn app.main:app，或在设置里切回内置模式。",
-      "error_generic": "出错了。"
+      "error_generic": "出错了。",
+      "error_server": "后端收到了请求但处理时出错了。去 uvicorn 的终端窗口看完整的 traceback。"
     },
     "en": {
       "settings": "Settings",
@@ -53,7 +54,8 @@
       "assistant": "Copilot",
       "greeting": "Hello. I am the pricing assistant (prototype, fictional data).\n\nI can do three things: break down margin changes, find price anomalies, and look up pricing policy. Every figure is calculated locally and every answer names its source.\n\nSwitch the identity above to see how permissions change my answers.",
       "error_local": "Cannot reach the local backend. Check that uvicorn app.main:app is running, or switch back to bundled mode in the settings.",
-      "error_generic": "Something went wrong."
+      "error_generic": "Something went wrong.",
+      "error_server": "The backend received the request but failed while handling it. Check the uvicorn terminal for the full traceback."
     },
     "nl": {
       "settings": "Instellingen",
@@ -73,7 +75,8 @@
       "assistant": "Copilot",
       "greeting": "Hallo. Ik ben de pricing-assistent (prototype, fictieve data).\n\nIk kan drie dingen: margeveranderingen uitsplitsen, prijsafwijkingen vinden en prijsbeleid opzoeken. Alle cijfers worden lokaal berekend en elk antwoord noemt zijn bron.\n\nWissel hierboven van identiteit om te zien hoe rechten mijn antwoorden veranderen.",
       "error_local": "Kan de lokale backend niet bereiken. Controleer of uvicorn app.main:app draait, of schakel in de instellingen terug naar de ingebouwde modus.",
-      "error_generic": "Er ging iets mis."
+      "error_generic": "Er ging iets mis.",
+      "error_server": "De backend ontving het verzoek maar liep vast bij de verwerking. Bekijk de uvicorn-terminal voor de volledige traceback."
     }
   },
   "template": {
@@ -127,7 +130,23 @@
       "d_range": "配件价格接近或超过同类最贵的整套（{sku}）",
       "list_sep": "、",
       "kv_sep": "：",
-      "product_header": "**{sku} — {name}**（{tier}，{month}）"
+      "product_header": "**{sku} — {name}**（{tier}，{month}）",
+      "reprice_line": "**截至 {as_of} · {countries}**：检查了 {checked} 条成本变更，其中 {n} 条已生效超过 {deadline} 天但价格没动，年化毛利风险 {risk}。",
+      "reprice_none": "截至 {as_of}，你的范围内没有逾期未调价的成本变更。",
+      "h_supplier": "供应商",
+      "h_pct": "涨幅",
+      "h_effective": "生效",
+      "h_overdue": "逾期",
+      "h_risk": "年损失",
+      "h_days": "天",
+      "comp_line": "**{month} · {countries} · {category}**：{usable} 组可用对比，价格指数中位数 {index}（100 = 与竞品持平）。",
+      "comp_coverage": "覆盖率 {coverage}%（{matched}/{total} 个 SKU×国家组合有竞品数据）；剔除低置信度 {low} 条、过期 {stale} 条。",
+      "comp_none": "这个范围内没有可用的竞品对比数据。",
+      "h_competitor": "竞品",
+      "h_our_price": "我方净价",
+      "h_comp_price": "竞品价",
+      "h_index": "指数",
+      "needs_backend": "这个分析要同时查多个数据源（采购系统、竞品采集），插件内置模式没有这些数据。请在设置里切到「本地 Python 后端」。"
     },
     "en": {
       "all_categories": "all categories",
@@ -179,7 +198,23 @@
       "d_range": "Accessory priced at or above the most expensive kit in the category ({sku})",
       "list_sep": ", ",
       "kv_sep": ": ",
-      "product_header": "**{sku} — {name}** ({tier}, {month})"
+      "product_header": "**{sku} — {name}** ({tier}, {month})",
+      "reprice_line": "**As of {as_of} · {countries}**: {checked} cost changes checked; {n} have been effective for more than {deadline} days with no price move. Annual margin at risk {risk}.",
+      "reprice_none": "As of {as_of} there are no overdue cost changes in your scope.",
+      "h_supplier": "Supplier",
+      "h_pct": "Change",
+      "h_effective": "Effective",
+      "h_overdue": "Overdue",
+      "h_risk": "Annual risk",
+      "h_days": "d",
+      "comp_line": "**{month} · {countries} · {category}**: {usable} usable comparisons, median price index {index} (100 = level with the competitor).",
+      "comp_coverage": "Coverage {coverage}% ({matched}/{total} SKU x country combinations have competitor data); dropped {low} low-confidence and {stale} stale.",
+      "comp_none": "No usable competitor comparisons in this scope.",
+      "h_competitor": "Competitor",
+      "h_our_price": "Our net",
+      "h_comp_price": "Their price",
+      "h_index": "Index",
+      "needs_backend": "This analysis joins several sources (purchasing system, competitor collection) that the bundled extension data does not include. Switch to the local Python backend in the settings."
     },
     "nl": {
       "all_categories": "alle categorieën",
@@ -231,7 +266,23 @@
       "d_range": "Accessoire geprijsd op of boven de duurste set in de categorie ({sku})",
       "list_sep": ", ",
       "kv_sep": ": ",
-      "product_header": "**{sku} — {name}** ({tier}, {month})"
+      "product_header": "**{sku} — {name}** ({tier}, {month})",
+      "reprice_line": "**Per {as_of} · {countries}**: {checked} kostenwijzigingen gecontroleerd; {n} zijn al meer dan {deadline} dagen van kracht zonder prijsaanpassing. Jaarlijkse marge in gevaar {risk}.",
+      "reprice_none": "Per {as_of} zijn er geen achterstallige kostenwijzigingen binnen jouw bereik.",
+      "h_supplier": "Leverancier",
+      "h_pct": "Wijziging",
+      "h_effective": "Ingang",
+      "h_overdue": "Te laat",
+      "h_risk": "Jaarrisico",
+      "h_days": "d",
+      "comp_line": "**{month} · {countries} · {category}**: {usable} bruikbare vergelijkingen, mediane prijsindex {index} (100 = gelijk aan de concurrent).",
+      "comp_coverage": "Dekking {coverage}% ({matched}/{total} SKU x land-combinaties hebben concurrentiedata); {low} met lage betrouwbaarheid en {stale} verouderde afgevallen.",
+      "comp_none": "Geen bruikbare concurrentievergelijkingen in dit bereik.",
+      "h_competitor": "Concurrent",
+      "h_our_price": "Onze netto",
+      "h_comp_price": "Hun prijs",
+      "h_index": "Index",
+      "needs_backend": "Deze analyse combineert meerdere bronnen (inkoopsysteem, concurrentiedata) die niet in de ingebouwde extensiedata zitten. Schakel in de instellingen over naar de lokale Python-backend."
     }
   },
   "examples": {
@@ -405,7 +456,14 @@
       "异常",
       "问题",
       "风险",
-      "该看"
+      "该看",
+      "out of line",
+      "deviate",
+      "corridor",
+      "afwijken",
+      "uit de pas",
+      "偏离",
+      "不一致"
     ],
     "month_names": {
       "january": "01",
@@ -540,6 +598,41 @@
       "voorraad": "stock inventory",
       "reageren": "review act",
       "stijging": "increase"
-    }
+    },
+    "policy_phrases": [
+      "minimum margin",
+      "target margin",
+      "who approves",
+      "approval",
+      "approved by",
+      "is it allowed",
+      "are we allowed",
+      "policy",
+      "the rule",
+      "deadline",
+      "how long do we have",
+      "how quickly must",
+      "how soon must",
+      "must we",
+      "wie keurt",
+      "goedkeuring",
+      "goedkeuren",
+      "mag een",
+      "mag ik",
+      "beleid",
+      "de regel",
+      "minimummarge",
+      "hoe snel moeten",
+      "hoe lang",
+      "谁批",
+      "批准",
+      "审批",
+      "规定",
+      "政策",
+      "最低毛利",
+      "毛利下限",
+      "允许吗",
+      "可以吗"
+    ]
   }
 }

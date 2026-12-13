@@ -138,6 +138,97 @@ extension/           Chrome 插件（引擎的 JS 移植 + 侧边栏界面）
 
 ---
 
+## 上下文层（这是整个项目的重点）
+
+JD 的核心句是 *"define the right context – the relevant data, definitions and
+business logic – and let an LLM process that context"*。
+`context/` 就是这句话对应的东西。
+
+```
+context/
+  definitions.json   32 个指标的定义：怎么算、单位、什么意思、容易错在哪
+  questions.json     21 个利益相关者问题：谁问、多久问一次、需要哪些数据、支不支持
+```
+
+### 定义层：一个指标只在一个地方被定义
+
+定价团队最常吵的不是数字算错了，而是两个人说的 "margin" 根本不是一回事。
+所以 `definitions.json` 是唯一来源：
+
+- `analytics.py` 产出的**每一个数字字段**在那里都有定义
+- 模型拿到数字的同时拿到对应的定义，不用猜 margin 是按净价还是标价算的
+- 有一条测试守着：没有定义的数字字段不允许出现在工具结果里
+
+每条定义长这样：
+
+```json
+"cost_effect": {
+  "formula": "sum over SKUs of q1 * (c0 - c1)",
+  "means": "The part of the margin change caused by purchase cost changes.",
+  "watch_out": "Negative means costs rose. A large negative cost effect with a
+                zero price effect means increases were not passed on (POL-003)."
+}
+```
+
+`watch_out` 是故意加的。模型看到 `cost_effect: -7499` 的同时看到"负数代表成本上涨"，
+就不会把方向讲反。
+
+只发这次用得上的定义，不是把整本字典塞进去——上下文要精准，塞得多反而稀释注意力。
+
+### 问题清单：覆盖率是可验证的，不是 PPT 上的话
+
+`questions.json` 记录每个角色实际会问什么。当前覆盖：
+
+| 状态 | 数量 | 含义 |
+|---|---|---|
+| supported | 9 | 能答，而且有测试守着 |
+| partial | 4 | 能答一部分，差在哪写在 notes 里 |
+| not_supported | 8 | 答不了，这就是路线图 |
+
+测试 `test_supported_questions_actually_route_correctly` 会检查：标了 supported 的问题
+必须真的路由到它声称的工具。这条测试写出来当天就抓到三个路由缺陷。
+
+真实项目里这张表应该来自访谈记录。访谈时问"你上周实际问过什么"，
+不要问"你想要什么功能"——后者得到的是功能清单，不是问题清单。
+
+---
+
+## 三个数据源
+
+| 来源 | 粒度 | 麻烦在哪 |
+|---|---|---|
+| `pricing.csv` | SKU × 国家 × 月 | 月度快照，看不到月中的变化 |
+| `supplier_cost_changes.csv` | 事件（一次涨价公告） | 有公告日和生效日两个日期，POL-003 从生效日算 |
+| `competitor_prices.csv` | SKU × 国家 × 竞品 | 覆盖不全、可能过期、产品匹配可能是错的 |
+
+有两个分析**只有把多个源 join 起来才能做**：
+
+**调价积压** — 采购系统说"成本从这天起涨了"，定价系统说"价格当时变没变"。
+单看任何一边都答不了"哪些涨价还没传导、拖了多久、每年损失多少"。
+已经传导的不会被标记，否则分析师看到一堆误报就不会再用这个工具了。
+
+**竞争力** — 竞品数据的难点不是算指数，是判断能不能用。
+所以覆盖率、低置信度剔除数、过期剔除数和指数一起报。
+只给一个漂亮的中位数会让人以为全品类都比过了。
+
+---
+
+## 和 JD 的对应
+
+| JD 要求 | 在哪 |
+|---|---|
+| define the right context: data, definitions, business logic | `context/definitions.json` + `data/policies/` + `app/definitions.py` |
+| 理解利益相关者有哪些问题 | `context/questions.json`，带覆盖率测试 |
+| 多来源抽取、处理、结构化 | 三个数据源 + 两个跨源分析 |
+| 把复杂定价数据变成可行动的洞察 | 异常按财务影响排序；积压给年化风险数字 |
+| 和 Pricing / Data Science 同事协作 | 定义层就是协作的接口——改定义要和 Finance 确认 |
+
+还没做的（JD 提到但原型没覆盖）：Microsoft Copilot / Azure 栈的对接方案。
+现在后端是模型无关的（DeepSeek / Anthropic / OpenAI 都能切），换成 Azure OpenAI
+只是多一个 `_call_openai_compatible` 的 base URL。
+
+---
+
 ## 防幻觉的四层
 
 | 层 | 做法 | 代码位置 |
